@@ -23,13 +23,33 @@
 
 ## 数据链路
 
-```
-STM32F407 (UART3 · protocol_v3)
-   ⇅ /dev/iir_chassis（udev 固定设备名）
-c50c_uart3 → DDS 话题（/cmd_vel · /odom · /scan · /tf · /image_raw）
-   → Nav2/EKF 导航定位 · RKNN 视觉 · 语音交互
-浏览器 → Caddy :443 → Web-Next :8088 + Gateway :8089
-OTA Agent → 停 iir-chassis 释放串口 → CMD_ENTER_ISP → stm32flash 刷写固件
+```mermaid
+flowchart TB
+    USER["用户 / 浏览器"] --> CADDY["Caddy · HTTPS :443"]
+    CADDY --> WN["Web-Next :8088（Rust axum）"]
+    CADDY --> GW["Gateway :8089（Python）"]
+    GW -. ota_state .-> OTA["OTA Agent"]
+
+    subgraph HOST["OrangePi 5 Pro · ROS 2"]
+        BUS["DDS 话题总线：cmd_vel · odom · scan · tf · image_raw"]
+        UART3["c50c_uart3 底盘串口桥"]
+        NAV["Nav2 + EKF 导航定位"]
+        VIS["iir_vision_rknn RKNN 视觉"]
+        VOICE["iir_interaction 语音交互"]
+    end
+
+    WN -- "ros.rs / WebSocket" --> BUS
+    BUS <--> UART3
+    BUS <--> NAV
+    BUS <--> VIS
+    BUS <--> VOICE
+
+    subgraph MCU["STM32F407 固件（FreeRTOS）"]
+        FW["protocol_v3 · safety_manager · motor_control"]
+    end
+
+    UART3 <-->|"UART3 · /dev/iir_chassis · protocol_v3 帧"| FW
+    OTA -.->|"停 iir-chassis 释放串口，CMD_ENTER_ISP + stm32flash 刷写"| FW
 ```
 
 ## 部署
