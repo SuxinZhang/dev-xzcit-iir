@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>XZCIT-IIR 代码图谱</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" integrity="sha384-en/ztfPSRkGfME4KIm05joYXynqzUgbsG5nMrj/xEFAHXkeZfO3yMK8QQ+mP7p1/" crossorigin="anonymous"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: 'JetBrains Mono', monospace; background: #020617; min-height: 100vh; padding: 2rem; color: white; }
+    .container { max-width: 1280px; margin: 0 auto; }
+    .header { margin-bottom: 2rem; }
+    .header-row { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem; }
+    .pulse-dot { width: 12px; height: 12px; background: #22d3ee; border-radius: 50%; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.025em; }
+    .subtitle { color: #94a3b8; font-size: 0.875rem; margin-left: 1.75rem; }
+    .diagram-container { background: rgba(15, 23, 42, 0.5); border-radius: 1rem; border: 1px solid #1e293b; padding: 1.5rem; overflow-x: auto; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; margin-top: 2rem; }
+    .card { background: rgba(15, 23, 42, 0.5); border-radius: 0.75rem; border: 1px solid #1e293b; padding: 1.25rem; }
+    .card-header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .card-dot { width: 8px; height: 8px; border-radius: 50%; }
+    .card-dot.cyan { background: #22d3ee; }
+    .card-dot.emerald { background: #34d399; }
+    .card-dot.violet { background: #a78bfa; }
+    .card-dot.amber { background: #fbbf24; }
+    .card-dot.rose { background: #fb7185; }
+    .card h3 { font-size: 0.875rem; font-weight: 600; }
+    .card ul { list-style: none; color: #94a3b8; font-size: 0.75rem; }
+    .card li { margin-bottom: 0.375rem; }
+    .footer { text-align: center; margin-top: 1.5rem; color: #475569; font-size: 0.75rem; }
+    .toolbar { display: flex; gap: 0.5rem; margin-left: auto; flex-shrink: 0; align-items: center; }
+    .toolbar-toggle { background: transparent; border: none; color: #475569; cursor: pointer; font-size: 1.25rem; line-height: 1; padding: 0.25rem 0.5rem; border-radius: 0.375rem; transition: color 0.2s, background 0.2s; }
+    .toolbar-toggle:hover { color: #94a3b8; background: rgba(30, 41, 59, 0.5); }
+    .toolbar-actions { display: none; gap: 0.5rem; }
+    .toolbar.expanded .toolbar-actions { display: flex; }
+    .toolbar-actions button { background: rgba(30, 41, 59, 0.8); border: 1px solid #334155; color: #94a3b8; padding: 0.375rem 0.75rem; border-radius: 0.375rem; font-family: inherit; font-size: 0.75rem; cursor: pointer; transition: all 0.2s; white-space: nowrap; }
+    .toolbar-actions button:hover { background: rgba(51, 65, 85, 0.8); color: white; border-color: #475569; }
+    @media print { body { background: #020617; padding: 1rem; } .toolbar { display: none !important; } }
+  </style>
+</head>
+<body>
+  <div class="container" id="report-container">
+    <div class="header">
+      <div class="header-row">
+        <div class="pulse-dot"></div>
+        <h1>XZCIT-IIR 代码图谱</h1>
+        <div class="toolbar">
+          <div class="toolbar-actions">
+            <button onclick="copyAsImage(this)">📋 Copy</button>
+            <button onclick="downloadPNG(this)">🖼️ PNG</button>
+            <button onclick="downloadPDF(this)">📄 PDF</button>
+          </div>
+          <button class="toolbar-toggle" onclick="this.parentElement.classList.toggle('expanded')" title="Export options" aria-label="Export options">⋯</button>
+        </div>
+      </div>
+      <p class="subtitle">STM32F407 底盘固件 + ROS 2 上位机巡检机器人 — 模块依赖 · 数据流 · systemd 部署拓扑</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1160 1024" xmlns="http://www.w3.org/2000/svg" font-family="'JetBrains Mono','Menlo','Consolas',monospace">
+        <defs>
+          <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#64748b" />
+          </marker>
+          <marker id="arrow-orange" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#fb923c" />
+          </marker>
+          <marker id="arrow-rose" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#fb7185" />
+          </marker>
+          <marker id="arrow-cyan" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#22d3ee" />
+          </marker>
+          <marker id="arrow-amber" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#fbbf24" />
+          </marker>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
+          </pattern>
+        </defs>
+
+        <!-- Background -->
+        <rect width="100%" height="100%" fill="#020617"/>
+        <rect width="100%" height="100%" fill="url(#grid)"/>
+
+        <!-- ============ ARROWS (behind boxes) ============ -->
+
+        <!-- 用户 -> Caddy -->
+        <line x1="160" y1="100" x2="248" y2="100" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+        <text x="204" y="92" fill="#94a3b8" font-size="8" text-anchor="middle">HTTPS / WSS</text>
+
+        <!-- Caddy -> Web-Next -->
+        <line x1="295" y1="130" x2="295" y2="198" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="302" y="168" fill="#94a3b8" font-size="7">:8088</text>
+
+        <!-- Caddy -> Gateway -->
+        <path d="M 360 130 L 360 164 L 495 164 L 495 198" fill="none" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="502" y="186" fill="#94a3b8" font-size="7">:8089</text>
+
+        <!-- Gateway -> OTA Agent (ota_state) -->
+        <path d="M 560 270 L 560 290 Q 560 296 566 296 L 709 296 Q 715 296 715 302 L 715 308" fill="none" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow-rose)"/>
+        <text x="630" y="291" fill="#fb7185" font-size="7" text-anchor="middle">ota_state</text>
+
+        <!-- Web-Next ros.rs -> DDS bus -->
+        <path d="M 210 240 L 196 240 Q 190 240 190 246 L 190 470 Q 190 476 196 476 L 293 476" fill="none" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+        <text x="198" y="410" fill="#22d3ee" font-size="8">ros.rs</text>
+
+        <!-- Web Bridge -> DDS bus -->
+        <path d="M 780 235 L 854 235 Q 860 235 860 241 L 860 476" fill="none" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+        <text x="868" y="400" fill="#22d3ee" font-size="8">WebSocket</text>
+
+        <!-- c50c_uart3 -> protocol_v3 (UART, key link) -->
+        <line x1="275" y1="612" x2="275" y2="798" stroke="#fb923c" stroke-width="2" marker-end="url(#arrow-orange)"/>
+        <text x="283" y="655" fill="#fb923c" font-size="9">UART3</text>
+        <text x="283" y="668" fill="#94a3b8" font-size="7">/dev/iir_chassis</text>
+        <text x="283" y="680" fill="#94a3b8" font-size="7">protocol_v3 帧</text>
+
+        <!-- OTA Agent -> protocol_v3 (ISP 刷写) -->
+        <path d="M 810 340 L 982 340 Q 988 340 988 346 L 988 754 Q 988 760 982 760 L 326 760 Q 320 760 320 766 L 320 798" fill="none" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrow-rose)"/>
+        <text x="560" y="752" fill="#fb7185" font-size="8" text-anchor="middle">ISP 刷写 · CMD_ENTER_ISP + stm32flash</text>
+        <text x="560" y="772" fill="#fb7185" font-size="7" text-anchor="middle">停 iir-chassis 释放串口 → 刷写 → 校验</text>
+
+        <!-- ROS nodes -> DDS bus -->
+        <line x1="275" y1="540" x2="275" y2="502" stroke="#64748b" stroke-width="1" marker-end="url(#arrowhead)"/>
+        <line x1="420" y1="540" x2="420" y2="502" stroke="#64748b" stroke-width="1" marker-end="url(#arrowhead)"/>
+        <line x1="565" y1="540" x2="565" y2="502" stroke="#64748b" stroke-width="1" marker-end="url(#arrowhead)"/>
+        <line x1="715" y1="540" x2="715" y2="502" stroke="#64748b" stroke-width="1" marker-end="url(#arrowhead)"/>
+        <line x1="865" y1="540" x2="865" y2="502" stroke="#64748b" stroke-width="1" marker-end="url(#arrowhead)"/>
+
+        <!-- 音频栈 -> iir_interaction -->
+        <line x1="1000" y1="575" x2="934" y2="575" stroke="#fbbf24" stroke-width="1.5" marker-end="url(#arrow-amber)"/>
+        <text x="966" y="567" fill="#94a3b8" font-size="7" text-anchor="middle">音频流</text>
+
+        <!-- motor_control -> D50A -->
+        <line x1="952" y1="838" x2="998" y2="838" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="975" y="830" fill="#94a3b8" font-size="7" text-anchor="middle">huart2</text>
+
+        <!-- ============ REGIONS ============ -->
+
+        <!-- Region A: Master 应用服务 -->
+        <rect x="180" y="160" width="800" height="230" rx="12" fill="rgba(251, 191, 36, 0.05)" stroke="#fbbf24" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="192" y="178" fill="#fbbf24" font-size="10" font-weight="600">OrangePi 5 Pro · Master 应用服务（systemd · deploy/）</text>
+
+        <!-- Region B: ROS 2 -->
+        <rect x="180" y="430" width="800" height="270" rx="12" fill="rgba(52, 211, 153, 0.04)" stroke="#34d399" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="192" y="448" fill="#34d399" font-size="10" font-weight="600">ROS 2 · Master/ROS/ros2_ws（DDS 话题总线）</text>
+
+        <!-- Region C: STM32 固件 -->
+        <rect x="180" y="740" width="800" height="220" rx="12" fill="rgba(167, 139, 250, 0.05)" stroke="#a78bfa" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="192" y="758" fill="#a78bfa" font-size="10" font-weight="600">STM32F407 · App/ + Core/（FreeRTOS）</text>
+
+        <!-- ============ 外部 / 基础设施 ============ -->
+
+        <!-- 用户 -->
+        <rect x="30" y="70" width="130" height="60" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="95" y="92" fill="white" font-size="11" font-weight="600" text-anchor="middle">用户 / 浏览器</text>
+        <text x="95" y="110" fill="#94a3b8" font-size="9" text-anchor="middle">Web 客户端</text>
+
+        <!-- Caddy -->
+        <rect x="250" y="70" width="150" height="60" rx="6" fill="rgba(120, 53, 15, 0.3)" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="325" y="90" fill="white" font-size="11" font-weight="600" text-anchor="middle">Caddy</text>
+        <text x="325" y="106" fill="#94a3b8" font-size="9" text-anchor="middle">HTTPS :443 · Caddyfile</text>
+
+        <!-- ============ Region A 组件 ============ -->
+
+        <!-- Web-Next -->
+        <rect x="210" y="200" width="170" height="70" rx="6" fill="#0f172a"/>
+        <rect x="210" y="200" width="170" height="70" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+        <text x="295" y="222" fill="white" font-size="11" font-weight="600" text-anchor="middle">Web-Next</text>
+        <text x="295" y="238" fill="#94a3b8" font-size="9" text-anchor="middle">Rust · axum :8088</text>
+        <text x="295" y="252" fill="#94a3b8" font-size="8" text-anchor="middle">ros.rs · audio · mic · speaker</text>
+        <text x="295" y="264" fill="#22d3ee" font-size="7" text-anchor="middle">iir-web.service</text>
+
+        <!-- Gateway -->
+        <rect x="410" y="200" width="170" height="70" rx="6" fill="#0f172a"/>
+        <rect x="410" y="200" width="170" height="70" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="495" y="222" fill="white" font-size="11" font-weight="600" text-anchor="middle">Gateway</text>
+        <text x="495" y="238" fill="#94a3b8" font-size="9" text-anchor="middle">Python · :8089</text>
+        <text x="495" y="252" fill="#94a3b8" font-size="8" text-anchor="middle">巡检数据 · ota_state</text>
+        <text x="495" y="264" fill="#34d399" font-size="7" text-anchor="middle">iir-gateway.service</text>
+
+        <!-- ROS Web Bridge -->
+        <rect x="610" y="200" width="170" height="70" rx="6" fill="#0f172a"/>
+        <rect x="610" y="200" width="170" height="70" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="695" y="222" fill="white" font-size="11" font-weight="600" text-anchor="middle">ROS Web Bridge</text>
+        <text x="695" y="238" fill="#94a3b8" font-size="9" text-anchor="middle">WebSocket 桥</text>
+        <text x="695" y="252" fill="#94a3b8" font-size="8" text-anchor="middle">ROS ↔ 浏览器</text>
+        <text x="695" y="264" fill="#34d399" font-size="7" text-anchor="middle">iir-web-bridge.service</text>
+
+        <!-- systemd iir.target -->
+        <rect x="210" y="310" width="370" height="60" rx="6" fill="#0f172a"/>
+        <rect x="210" y="310" width="370" height="60" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="395" y="330" fill="white" font-size="10" font-weight="600" text-anchor="middle">systemd · iir.target</text>
+        <text x="395" y="345" fill="#94a3b8" font-size="7" text-anchor="middle">Requires: nav · gateway · web · web-bridge · https</text>
+        <text x="395" y="358" fill="#94a3b8" font-size="7" text-anchor="middle">Wants: chassis · pulse · audio · mic · asr · aec · vision · mediamtx</text>
+
+        <!-- OTA Agent -->
+        <rect x="620" y="310" width="190" height="60" rx="6" fill="#0f172a"/>
+        <rect x="620" y="310" width="190" height="60" rx="6" fill="rgba(136, 19, 55, 0.4)" stroke="#fb7185" stroke-width="1.5"/>
+        <text x="715" y="330" fill="white" font-size="10" font-weight="600" text-anchor="middle">OTA Agent</text>
+        <text x="715" y="345" fill="#94a3b8" font-size="8" text-anchor="middle">Python · iir-ota-agent</text>
+        <text x="715" y="358" fill="#94a3b8" font-size="7" text-anchor="middle">stm32flash · interlocks · host/model updater</text>
+
+        <!-- ============ Region B 组件 ============ -->
+
+        <!-- DDS 总线 -->
+        <rect x="210" y="478" width="740" height="22" rx="4" fill="rgba(251, 146, 60, 0.3)" stroke="#fb923c" stroke-width="1"/>
+        <text x="580" y="493" fill="#fdba74" font-size="8" text-anchor="middle">DDS 话题总线：/cmd_vel · /odom · /scan · /tf · /image_raw · /goal · /voice</text>
+
+        <!-- c50c_uart3 -->
+        <rect x="210" y="540" width="130" height="70" rx="6" fill="#0f172a"/>
+        <rect x="210" y="540" width="130" height="70" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="275" y="562" fill="white" font-size="10" font-weight="600" text-anchor="middle">c50c_uart3</text>
+        <text x="275" y="578" fill="#94a3b8" font-size="8" text-anchor="middle">底盘串口桥</text>
+        <text x="275" y="592" fill="#fb923c" font-size="7" text-anchor="middle">/dev/iir_chassis</text>
+        <text x="275" y="604" fill="#34d399" font-size="7" text-anchor="middle">iir-chassis.service</text>
+
+        <!-- c50c_odom -->
+        <rect x="360" y="540" width="120" height="70" rx="6" fill="#0f172a"/>
+        <rect x="360" y="540" width="120" height="70" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="420" y="562" fill="white" font-size="10" font-weight="600" text-anchor="middle">c50c_odom</text>
+        <text x="420" y="578" fill="#94a3b8" font-size="8" text-anchor="middle">里程计</text>
+        <text x="420" y="592" fill="#94a3b8" font-size="7" text-anchor="middle">轮式 odometry</text>
+
+        <!-- Nav2 + EKF -->
+        <rect x="500" y="540" width="130" height="70" rx="6" fill="#0f172a"/>
+        <rect x="500" y="540" width="130" height="70" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="565" y="562" fill="white" font-size="10" font-weight="600" text-anchor="middle">Nav2 + EKF</text>
+        <text x="565" y="578" fill="#94a3b8" font-size="8" text-anchor="middle">导航 · 定位</text>
+        <text x="565" y="592" fill="#34d399" font-size="7" text-anchor="middle">iir-nav.service</text>
+
+        <!-- iir_vision_rknn -->
+        <rect x="650" y="540" width="130" height="70" rx="6" fill="#0f172a"/>
+        <rect x="650" y="540" width="130" height="70" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="715" y="562" fill="white" font-size="10" font-weight="600" text-anchor="middle">iir_vision_rknn</text>
+        <text x="715" y="578" fill="#94a3b8" font-size="8" text-anchor="middle">RKNN 视觉</text>
+        <text x="715" y="592" fill="#94a3b8" font-size="7" text-anchor="middle">NPU 目标检测</text>
+
+        <!-- iir_interaction -->
+        <rect x="800" y="540" width="130" height="70" rx="6" fill="#0f172a"/>
+        <rect x="800" y="540" width="130" height="70" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="865" y="562" fill="white" font-size="10" font-weight="600" text-anchor="middle">iir_interaction</text>
+        <text x="865" y="578" fill="#94a3b8" font-size="8" text-anchor="middle">语音交互 ASR/TTS</text>
+        <text x="865" y="592" fill="#94a3b8" font-size="7" text-anchor="middle">iir-interaction-ros</text>
+
+        <!-- opi_robot bar -->
+        <rect x="570" y="650" width="200" height="36" rx="6" fill="rgba(6, 78, 59, 0.25)" stroke="#34d399" stroke-width="1"/>
+        <text x="670" y="664" fill="white" font-size="9" font-weight="600" text-anchor="middle">opi_robot</text>
+        <text x="670" y="678" fill="#94a3b8" font-size="7" text-anchor="middle">web_node(旧) · qos · chassis_status</text>
+
+        <!-- iir_interfaces bar -->
+        <rect x="790" y="650" width="160" height="36" rx="6" fill="rgba(6, 78, 59, 0.25)" stroke="#34d399" stroke-width="1"/>
+        <text x="870" y="664" fill="white" font-size="9" font-weight="600" text-anchor="middle">iir_interfaces</text>
+        <text x="870" y="678" fill="#94a3b8" font-size="7" text-anchor="middle">消息 / 服务定义</text>
+
+        <!-- ============ Region C 组件 ============ -->
+
+        <!-- protocol_v3 -->
+        <rect x="210" y="800" width="150" height="76" rx="6" fill="#0f172a"/>
+        <rect x="210" y="800" width="150" height="76" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="285" y="822" fill="white" font-size="10" font-weight="600" text-anchor="middle">protocol_v3</text>
+        <text x="285" y="838" fill="#94a3b8" font-size="8" text-anchor="middle">UART3 DMA 帧状态机</text>
+        <text x="285" y="852" fill="#94a3b8" font-size="7" text-anchor="middle">App/protocol</text>
+        <text x="285" y="864" fill="#a78bfa" font-size="7" text-anchor="middle">CMD_ENTER_ISP</text>
+
+        <!-- app_tasks -->
+        <rect x="390" y="800" width="180" height="76" rx="6" fill="#0f172a"/>
+        <rect x="390" y="800" width="180" height="76" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="480" y="822" fill="white" font-size="10" font-weight="600" text-anchor="middle">app_tasks (FreeRTOS)</text>
+        <text x="480" y="838" fill="#94a3b8" font-size="8" text-anchor="middle">control · imu · telemetry</text>
+        <text x="480" y="852" fill="#94a3b8" font-size="7" text-anchor="middle">App/tasks</text>
+
+        <!-- safety_manager -->
+        <rect x="600" y="800" width="150" height="76" rx="6" fill="#0f172a"/>
+        <rect x="600" y="800" width="150" height="76" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="675" y="822" fill="white" font-size="10" font-weight="600" text-anchor="middle">safety_manager</text>
+        <text x="675" y="838" fill="#94a3b8" font-size="8" text-anchor="middle">SOS/ESTOP/UV 门控</text>
+        <text x="675" y="852" fill="#94a3b8" font-size="7" text-anchor="middle">App/safety</text>
+
+        <!-- motor_control -->
+        <rect x="780" y="800" width="170" height="76" rx="6" fill="#0f172a"/>
+        <rect x="780" y="800" width="170" height="76" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="865" y="822" fill="white" font-size="10" font-weight="600" text-anchor="middle">motor_control</text>
+        <text x="865" y="838" fill="#94a3b8" font-size="8" text-anchor="middle">PID · diff_kinematics</text>
+        <text x="865" y="852" fill="#94a3b8" font-size="7" text-anchor="middle">App/control · App/kinematics</text>
+
+        <!-- HAL bar -->
+        <rect x="210" y="916" width="740" height="24" rx="4" fill="rgba(76, 29, 149, 0.2)" stroke="#a78bfa" stroke-width="1"/>
+        <text x="580" y="932" fill="#c4b5fd" font-size="8" text-anchor="middle">Core/Src (main.c · stm32f4xx_it.c) · Drivers/STM32 HAL · Middlewares/FreeRTOS · tests/firmware_unit</text>
+
+        <!-- ============ 右列 ============ -->
+
+        <!-- mediamtx -->
+        <rect x="1000" y="440" width="150" height="60" rx="6" fill="rgba(120, 53, 15, 0.3)" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="1075" y="462" fill="white" font-size="10" font-weight="600" text-anchor="middle">mediamtx</text>
+        <text x="1075" y="478" fill="#94a3b8" font-size="8" text-anchor="middle">视频流 RTSP/HLS</text>
+        <text x="1075" y="492" fill="#fbbf24" font-size="7" text-anchor="middle">iir-mediamtx.service</text>
+
+        <!-- 音频栈 -->
+        <rect x="1000" y="560" width="150" height="76" rx="6" fill="rgba(120, 53, 15, 0.3)" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="1075" y="582" fill="white" font-size="10" font-weight="600" text-anchor="middle">音频栈 (systemd)</text>
+        <text x="1075" y="598" fill="#94a3b8" font-size="8" text-anchor="middle">pulse · audio · mic</text>
+        <text x="1075" y="612" fill="#94a3b8" font-size="8" text-anchor="middle">aec · asr · aec-watch</text>
+        <text x="1075" y="626" fill="#fbbf24" font-size="7" text-anchor="middle">6 个 systemd 单元</text>
+
+        <!-- D50A -->
+        <rect x="1000" y="800" width="150" height="60" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="1075" y="822" fill="white" font-size="10" font-weight="600" text-anchor="middle">D50A 电机驱动</text>
+        <text x="1075" y="838" fill="#94a3b8" font-size="8" text-anchor="middle">huart2 · App/tasks</text>
+        <text x="1075" y="852" fill="#94a3b8" font-size="7" text-anchor="middle">电机 PWM / 编码器</text>
+
+        <!-- ============ LEGEND ============ -->
+        <text x="180" y="978" fill="white" font-size="10" font-weight="600">Legend</text>
+
+        <rect x="180" y="988" width="14" height="10" rx="2" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1"/>
+        <text x="200" y="996" fill="#94a3b8" font-size="8">Web / 前端</text>
+        <rect x="320" y="988" width="14" height="10" rx="2" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1"/>
+        <text x="340" y="996" fill="#94a3b8" font-size="8">服务 / ROS 节点</text>
+        <rect x="460" y="988" width="14" height="10" rx="2" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1"/>
+        <text x="480" y="996" fill="#94a3b8" font-size="8">固件</text>
+        <rect x="590" y="988" width="14" height="10" rx="2" fill="rgba(120, 53, 15, 0.3)" stroke="#fbbf24" stroke-width="1"/>
+        <text x="610" y="996" fill="#94a3b8" font-size="8">部署 / 基础设施</text>
+        <rect x="740" y="988" width="14" height="10" rx="2" fill="rgba(136, 19, 55, 0.4)" stroke="#fb7185" stroke-width="1"/>
+        <text x="760" y="996" fill="#94a3b8" font-size="8">OTA / 安全</text>
+        <rect x="860" y="988" width="14" height="10" rx="2" fill="rgba(251, 146, 60, 0.3)" stroke="#fb923c" stroke-width="1"/>
+        <text x="880" y="996" fill="#94a3b8" font-size="8">消息总线</text>
+        <rect x="980" y="988" width="14" height="10" rx="2" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1"/>
+        <text x="1000" y="996" fill="#94a3b8" font-size="8">外设</text>
+
+        <line x1="180" y1="1014" x2="194" y2="1014" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="200" y="1017" fill="#94a3b8" font-size="8">数据流</text>
+        <line x1="320" y1="1014" x2="334" y2="1014" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrow-rose)"/>
+        <text x="340" y="1017" fill="#94a3b8" font-size="8">OTA / 控制流</text>
+        <text x="460" y="1017" fill="#475569" font-size="8">generated 2026-11-28 · github.com/zhanglove2003/dev-xzcit-iir</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot cyan"></div>
+          <h3>目录地图</h3>
+        </div>
+        <ul>
+          <li>• <b>App/</b> 固件业务：protocol_v3 · safety · motor · kinematics · tasks</li>
+          <li>• <b>Core/</b> HAL 入口 (main.c) 与中断处理</li>
+          <li>• <b>Master/ROS/ros2_ws/</b> 9 个 ROS 2 包（底盘桥/里程计/导航/视觉/交互）</li>
+          <li>• <b>Master/Web-Next/</b> Rust axum 服务 · <b>Master/Gateway|OTA|Web/</b> Python 服务</li>
+          <li>• <b>deploy/</b> systemd 单元 + Caddy + 安装运维脚本 · <b>tests/</b> 固件单元测试</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot emerald"></div>
+          <h3>控制链路</h3>
+        </div>
+        <ul>
+          <li>• STM32 UART3 ⇄ /dev/iir_chassis ⇄ c50c_uart3（protocol_v3 帧）</li>
+          <li>• DDS 话题：/cmd_vel · /odom · /scan · /tf · /image_raw</li>
+          <li>• Nav2 + EKF 负责导航定位，c50c_odom 提供里程计</li>
+          <li>• safety_manager 门控 SOS / PE4_ESTOP / UART_TO / UV / D50A</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot rose"></div>
+          <h3>OTA 与运维</h3>
+        </div>
+        <ul>
+          <li>• OTA Agent 停 iir-chassis 释放串口 → CMD_ENTER_ISP → stm32flash 刷写</li>
+          <li>• interlocks 回滚门控 · host_updater / model_updater 整机与模型更新</li>
+          <li>• iir.target：Requires 核心 5 服务 · Wants 外设 10 服务</li>
+          <li>• Caddy :443 反代 Web-Next :8088 与 Gateway :8089</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="footer">
+      dev-xzcit-iir · STM32F407 + OrangePi 5 Pro · 代码图谱生成于 2026-11-28
+    </p>
+  </div>
+
+  <script>
+    async function copyAsImage(btn) {
+      const orig = btn.textContent;
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        btn.textContent = '✓ Copied!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+
+    async function downloadPNG(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const link = document.createElement('a');
+        link.download = 'xzcit-iir-code-map.png';
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+        btn.textContent = '✓ Done!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+
+    async function downloadPDF(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const imgData = canvas.toDataURL('image/png');
+        const { jsPDF } = window.jspdf;
+        const orientation = canvas.width > canvas.height ? 'landscape' : 'portrait';
+        const pdf = new jsPDF({ orientation, unit: 'px', format: [canvas.width, canvas.height], hotfixes: ['px_scaling'] });
+        pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
+        pdf.save('xzcit-iir-code-map.pdf');
+        btn.textContent = '✓ Done!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+  </script>
+</body>
+</html>
