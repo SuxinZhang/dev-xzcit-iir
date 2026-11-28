@@ -1,0 +1,500 @@
+//! C50C Web 控制台重写（方案 B）——Rust axum 后端装配。
+//!
+//! 蓝图：§4.1 启动参数与环境变量、§4.2 HTTP 端点、§4.3 双通道 WebSocket。
+//! 前端静态资源构建期经 include_str! 编进单一可执行文件，运行时零外部
+//! 网络依赖、离线局域网直开。
+
+mod audio;
+mod fake;
+mod interaction;
+mod mic;
+mod netinfo;
+mod ros;
+mod safety;
+mod speaker;
+mod state;
+mod sysinfo;
+mod ws_control;
+mod ws_video;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Redirect};
+use axum::routing::{get, post};
+
+/// `OPI_WEB_PORT` 默认端口（蓝图 §4.1）。
+const DEFAULT_PORT: u16 = 8088;
+/// `OPI_BOOT_MARKER` 默认路径（蓝图 §4.1：开机 20 秒静止倒计时标记文件）。
+const DEFAULT_BOOT_MARKER: &str = ".cache/opi-robot/boot_hold";
+
+/// 装配配置：CLI 参数与环境变量合并后的最终值。
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// `--fake` 或 `OPI_WEB_FAKE=1`：启用内置合成数据源，不连接 ROS 2。
+    pub fake: bool,
+    /// `--port` 或 `OPI_WEB_PORT`，默认 8088。
+    pub port: u16,
+    /// `OPI_WEB_PASSWORD_SHA256`：admin 密码的 SHA-256 小写十六进制摘要。
+    /// 未设置时拒绝一切登录（蓝图 §4.1）。
+    pub password_sha256: Option<String>,
+    /// Unified admin token (`IIR_ADMIN_TOKEN`, falling back to `IIR_OTA_ADMIN_TOKEN`).
+    /// 统一管理员令牌（优先读取 `IIR_ADMIN_TOKEN`，兼容回退 `IIR_OTA_ADMIN_TOKEN`）。
+    pub admin_token: Option<String>,
+    /// `OPI_BRIDGE_TOKEN`：/bridge 两端点的共享令牌（≥32 hex 随机）。
+    /// 未设置时 ros 模式端点 fail-closed（全部 401）——Web-Next 绑
+    /// 0.0.0.0，无令牌的裸端点会被同网段任意主机伪造（上行注入假
+    /// scan/pose/chassis，下行偷走 nav_goal 命令驱动实车）。
+    pub bridge_token: Option<String>,
+    /// `OPI_BOOT_MARKER`：开机静止倒计时标记文件路径。
+    pub boot_marker: PathBuf,
+}
+
+impl Config {
+    fn from_env_and_args() -> Config {
+        let mut fake = std::env::var("OPI_WEB_FAKE").is_ok_and(|v| v == "1");
+        let mut port = std::env::var("OPI_WEB_PORT")
+            .ok()
+            .and_then(|v| v.parse::<u16>().ok())
+            .unwrap_or(DEFAULT_PORT);
+        // CLI 参数覆盖环境变量：--fake 只置位，--port 只在合法时生效。
+        let args: Vec<String> = std::env::args().collect();
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--fake" => fake = true,
+                "--port" => {
+                    i += 1;
+                    if let Some(v) = args.get(i) {
+                        match v.parse::<u16>() {
+                            Ok(p) => port = p,
+                            Err(_) => eprintln!("--port: 非法端口 {v:?}，忽略"),
+                        }
+                    }
+                }
+                other => eprintln!("未知参数 {other:?}，忽略（支持：--fake --port <n>）"),
+            }
+            i += 1;
+        }
+        let password_sha256 = std::env::var("OPI_WEB_PASSWORD_SHA256")
+            .ok()
+            .filter(|v| !v.is_empty());
+        // Prefer unified IIR_ADMIN_TOKEN and fall back to legacy IIR_OTA_ADMIN_TOKEN.
+        // 优先读取统一令牌 IIR_ADMIN_TOKEN，未设置时兼容回退读取 IIR_OTA_ADMIN_TOKEN。
+        let admin_token = std::env::var("IIR_ADMIN_TOKEN")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                std::env::var("IIR_OTA_ADMIN_TOKEN")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+            });
+        let bridge_token = std::env::var("OPI_BRIDGE_TOKEN")
+            .ok()
+            .filter(|v| !v.is_empty());
+        let boot_marker = std::env::var("OPI_BOOT_MARKER")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                let home = std::env::var("HOME").unwrap_or_default();
+                PathBuf::from(home).join(DEFAULT_BOOT_MARKER)
+            });
+        Config {
+            fake,
+            port,
+            password_sha256,
+            admin_token,
+            bridge_token,
+            boot_marker,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 内置静态资源：构建期经 include_str! 编进单一可执行文件，离线局域网直开。
+// ---------------------------------------------------------------------------
+
+const INDEX_HTML: &str = include_str!("../web/index.html");
+const TOKENS_CSS: &str = include_str!("../web/styles/tokens.css");
+const LAYOUT_CSS: &str = include_str!("../web/styles/layout.css");
+const MICRO_CSS: &str = include_str!("../web/styles/micro.css");
+const APP_JS: &str = include_str!("../web/js/app.js");
+const STORE_JS: &str = include_str!("../web/js/store.js");
+const SCHEDULER_JS: &str = include_str!("../web/js/scheduler.js");
+const WS_JS: &str = include_str!("../web/js/ws.js");
+const CANVAS_MAP_JS: &str = include_str!("../web/js/canvas-map.js");
+const CANVAS_RADAR_JS: &str = include_str!("../web/js/canvas-radar.js");
+const SPOTLIGHT_JS: &str = include_str!("../web/js/spotlight.js");
+// WP4 inspection centre assets (unified single-page console).
+// WP4 巡检中心资源（统一单页控制台）。
+const INSPECTION_CSS: &str = include_str!("../web/styles/inspection.css");
+const INSPECTION_JS: &str = include_str!("../web/js/inspection.js");
+// WP6 OTA management page assets.
+// WP6 OTA 管理页面资源。
+const OTA_CSS: &str = include_str!("../web/styles/ota.css");
+const OTA_JS: &str = include_str!("../web/js/ota.js");
+
+const NO_STORE: &str = "no-store";
+
+const CSS_TYPE: &str = "text/css; charset=utf-8";
+const JS_TYPE: &str = "text/javascript; charset=utf-8";
+const FONT_TYPE: &str = "font/woff2";
+
+// 主字体 HarmonyOS Sans SC（免费商用）：全量 woff2 构建期编进二进制，
+// 经 /fonts/*.woff2 下发（内容随版本走，URL 不变 → immutable 长缓存）。
+const FONT_REGULAR: &[u8] = include_bytes!("../web/fonts/HarmonyOSSansSC-Regular.woff2");
+const FONT_MEDIUM: &[u8] = include_bytes!("../web/fonts/HarmonyOSSansSC-Medium.woff2");
+const FONT_BOLD: &[u8] = include_bytes!("../web/fonts/HarmonyOSSansSC-Bold.woff2");
+
+async fn index() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, NO_STORE),
+        ],
+        INDEX_HTML,
+    )
+}
+
+/// Redirect legacy `/student` entry points to the unified console `/`.
+/// 将旧 `/student` 入口统一重定向到单页控制台 `/`。
+async fn student_redirect() -> Redirect {
+    Redirect::temporary("/")
+}
+
+/// Extract an admin token from `Authorization: Bearer <token>` or JSON `{"token":"..."}`.
+/// 从 `Authorization: Bearer <token>` 请求头或 JSON `{"token":"..."}` 请求体中提取管理员令牌。
+fn extract_verify_token(headers: &HeaderMap, body: &[u8]) -> Option<String> {
+    if let Some(auth) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(token) = auth.strip_prefix("Bearer ") {
+            let trimmed = token.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    if !body.is_empty() && body.len() <= 4096 {
+        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(body) {
+            if let Some(token) = val.get("token").and_then(serde_json::Value::as_str) {
+                let trimmed = token.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Verify an administrator token for the frontend login dialog (`POST /api/auth/verify`).
+/// 供前端登录弹窗校验管理员令牌是否有效（`POST /api/auth/verify`）。
+async fn api_auth_verify(headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    let ok = extract_verify_token(&headers, &body)
+        .is_some_and(|token| safety::global().verify_admin_token(&token));
+    if ok {
+        (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, NO_STORE),
+            ],
+            r#"{"ok":true}"#,
+        )
+    } else {
+        (
+            StatusCode::UNAUTHORIZED,
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, NO_STORE),
+            ],
+            r#"{"ok":false,"error":"unauthorized"}"#,
+        )
+    }
+}
+
+async fn favicon() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, NO_STORE)], StatusCode::NO_CONTENT)
+}
+
+fn static_asset(body: &'static str, content_type: &'static str) -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, NO_STORE),
+        ],
+        body,
+    )
+}
+
+/// 字体等版本化产物：immutable 长缓存（二进制更新 = 内容更新，浏览器按
+/// 强刷兜底即可）。
+fn static_bytes(body: &'static [u8], content_type: &'static str) -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+        ],
+        body,
+    )
+}
+
+/// `/api/state`：返回当前 `status_payload` 快照（与 `/ws` 推送的 `{t:"status"}` 同构）。
+async fn api_state() -> impl IntoResponse {
+    let payload = state::global().snapshot();
+    let body = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
+    (
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, NO_STORE),
+        ],
+        body,
+    )
+}
+
+/// `/api/wslog`：最近 50 条控制帧收发环形日志（`{last_frame_age, items}`，
+/// 脱敏密码字段；web_debug.py::ws_log_snapshot）。
+/// Requires administrator Bearer authentication because logs are part of the Control section.
+/// 因日志已并入受控区域，接口强制校验管理员 Bearer 令牌（未登录返回 401）。
+async fn api_wslog(headers: HeaderMap) -> impl IntoResponse {
+    let authed = extract_verify_token(&headers, &[])
+        .is_some_and(|token| safety::global().verify_admin_token(&token));
+    if !authed {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, NO_STORE),
+            ],
+            r#"{"ok":false,"error":"unauthorized"}"#.to_string(),
+        );
+    }
+    let body = safety::global().ws_log_snapshot().to_string();
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, NO_STORE),
+        ],
+        body,
+    )
+}
+
+#[tokio::main]
+async fn main() {
+    let cfg = Arc::new(Config::from_env_and_args());
+    interaction::init().expect("WP5 configuration is invalid / WP5 配置无效");
+    // Fail closed if neither token nor SHA-256 password is configured.
+    // 若管理员令牌与 SHA-256 密码均未配置，则严格拒绝一切登录请求。
+    if cfg.admin_token.is_none() && cfg.password_sha256.is_none() {
+        eprintln!(
+            "警告：IIR_ADMIN_TOKEN / IIR_OTA_ADMIN_TOKEN 与 OPI_WEB_PASSWORD_SHA256 均未设置，登录通道将拒绝一切请求"
+        );
+    }
+    let mode: &'static str = if cfg.fake { "fake" } else { "ros" };
+    let store = state::init_global(mode);
+    // 控制中枢（许可/手动/锁停/巡逻/导航/环形日志）先于数据源装配。
+    safety::init_hub(&cfg);
+    eprintln!(
+        "srv_epoch={} mode={mode} port={}",
+        store.snapshot().srv_epoch,
+        cfg.port
+    );
+
+    // --fake 时启动 FakeEngine 仿真源（20Hz 底盘 / 10Hz 雷达 / 5Hz 相机 /
+    // 1Hz 地图 / 5Hz 位姿）；ros 模式启动 /bridge 桥接层与 20Hz 看护装配
+    // 任务（蓝图 §3 实线：ROS 2 Bridge 经垫片上报帧）。
+    fake::maybe_start(&cfg).await;
+    ros::maybe_start(&cfg).await;
+    // WiFi/网络信息采集器（ros 模式启动后台任务，fake 模式内部跳过）。
+    netinfo::maybe_start(&cfg).await;
+    // 音频设备探测（喇叭/板载麦克风挂 es8388 编解码器；同 netinfo，fake 跳过）。
+    audio::maybe_start(&cfg).await;
+    // 系统占用采集（CPU/GPU/内存/磁盘；同 netinfo，fake 跳过）。
+    sysinfo::maybe_start(&cfg).await;
+
+    let mut app = Router::new()
+        .route("/", get(index))
+        .route("/index.html", get(index))
+        .route("/student", get(student_redirect))
+        .route("/student/", get(student_redirect))
+        .route("/api/auth/verify", post(api_auth_verify))
+        .route("/api/state", get(api_state))
+        .route("/api/wslog", get(api_wslog))
+        .route("/favicon.ico", get(favicon))
+        .route(
+            "/styles/tokens.css",
+            get(|| async { static_asset(TOKENS_CSS, CSS_TYPE) }),
+        )
+        .route(
+            "/styles/layout.css",
+            get(|| async { static_asset(LAYOUT_CSS, CSS_TYPE) }),
+        )
+        .route(
+            "/styles/micro.css",
+            get(|| async { static_asset(MICRO_CSS, CSS_TYPE) }),
+        )
+        .route(
+            "/styles/inspection.css",
+            get(|| async { static_asset(INSPECTION_CSS, CSS_TYPE) }),
+        )
+        .route(
+            "/styles/ota.css",
+            get(|| async { static_asset(OTA_CSS, CSS_TYPE) }),
+        )
+        .route(
+            "/js/app.js",
+            get(|| async { static_asset(APP_JS, JS_TYPE) }),
+        )
+        .route(
+            "/js/store.js",
+            get(|| async { static_asset(STORE_JS, JS_TYPE) }),
+        )
+        .route(
+            "/js/scheduler.js",
+            get(|| async { static_asset(SCHEDULER_JS, JS_TYPE) }),
+        )
+        .route("/js/ws.js", get(|| async { static_asset(WS_JS, JS_TYPE) }))
+        .route(
+            "/js/interaction.js",
+            get(|| async { static_asset(include_str!("../web/js/interaction.js"), JS_TYPE) }),
+        )
+        .route(
+            "/js/canvas-map.js",
+            get(|| async { static_asset(CANVAS_MAP_JS, JS_TYPE) }),
+        )
+        .route(
+            "/js/canvas-radar.js",
+            get(|| async { static_asset(CANVAS_RADAR_JS, JS_TYPE) }),
+        )
+        .route(
+            "/js/spotlight.js",
+            get(|| async { static_asset(SPOTLIGHT_JS, JS_TYPE) }),
+        )
+        .route(
+            "/js/inspection.js",
+            get(|| async { static_asset(INSPECTION_JS, JS_TYPE) }),
+        )
+        .route(
+            "/js/ota.js",
+            get(|| async { static_asset(OTA_JS, JS_TYPE) }),
+        )
+        .route(
+            "/fonts/HarmonyOSSansSC-Regular.woff2",
+            get(|| async { static_bytes(FONT_REGULAR, FONT_TYPE) }),
+        )
+        .route(
+            "/fonts/HarmonyOSSansSC-Medium.woff2",
+            get(|| async { static_bytes(FONT_MEDIUM, FONT_TYPE) }),
+        )
+        .route(
+            "/fonts/HarmonyOSSansSC-Bold.woff2",
+            get(|| async { static_bytes(FONT_BOLD, FONT_TYPE) }),
+        )
+        .route("/ws", get(ws_control::endpoint))
+        .route("/ws/video", get(ws_video::endpoint));
+    // /bridge 两端点仅 ros 模式挂载：fake 模式路由零变化（契约
+    // endpointContract：两 endpoint 挂既有 Router，仅 ros 模式暴露）。
+    if !cfg.fake {
+        app = app.merge(ros::router(&cfg));
+    }
+
+    // WP5 is reached through the HTTPS proxy; do not expose its login over HTTP.
+    // WP5 通过 HTTPS 代理访问，不通过明文 HTTP 暴露其登录入口。
+    let bind_host = if interaction::enabled() {
+        "127.0.0.1"
+    } else {
+        "0.0.0.0"
+    };
+    let listener = tokio::net::TcpListener::bind((bind_host, cfg.port))
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "监听 {bind_host}:{} 失败：{e}（8088 被旧服务占用时用 --port 换端口）",
+                cfg.port
+            )
+        });
+    eprintln!(
+        "C50C Web-Next 监听 http://{bind_host}:{}（Ctrl-C 退出）",
+        cfg.port
+    );
+    axum::serve(listener, app).await.expect("HTTP 服务异常退出");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::header;
+
+    #[test]
+    fn test_extract_verify_token_accepts_bearer_or_json() {
+        let mut h = HeaderMap::new();
+        h.insert(header::AUTHORIZATION, "Bearer abc-123".parse().unwrap());
+        assert_eq!(extract_verify_token(&h, b""), Some("abc-123".to_string()));
+
+        let empty = HeaderMap::new();
+        assert_eq!(
+            extract_verify_token(&empty, br#"{"token":"body-456"}"#),
+            Some("body-456".to_string())
+        );
+        assert_eq!(extract_verify_token(&empty, br#"{"token":"  "}"#), None);
+    }
+
+    #[tokio::test]
+    async fn test_student_redirect_points_to_root() {
+        let resp = student_redirect().await.into_response();
+        assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(resp.headers().get(header::LOCATION).unwrap(), "/");
+    }
+
+    #[tokio::test]
+    async fn test_api_auth_verify_enforces_token() {
+        let cfg = Config {
+            fake: true,
+            port: 0,
+            password_sha256: None,
+            admin_token: Some("verify-secret".into()),
+            bridge_token: None,
+            boot_marker: PathBuf::from("/tmp/c50c-main-test-boot"),
+        };
+        let hub = safety::init_hub(&cfg);
+        let prev = {
+            let mut ctl = hub.control.lock().unwrap();
+            ctl.admin_token.replace("verify-secret".into())
+        };
+
+        let mut ok_headers = HeaderMap::new();
+        ok_headers.insert(
+            header::AUTHORIZATION,
+            "Bearer verify-secret".parse().unwrap(),
+        );
+        let ok_resp = api_auth_verify(ok_headers, Bytes::new())
+            .await
+            .into_response();
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+
+        let bad_resp = api_auth_verify(HeaderMap::new(), Bytes::from_static(br#"{"token":"bad"}"#))
+            .await
+            .into_response();
+        assert_eq!(bad_resp.status(), StatusCode::UNAUTHORIZED);
+
+        let wslog_unauth = api_wslog(HeaderMap::new()).await.into_response();
+        assert_eq!(wslog_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let mut log_headers = HeaderMap::new();
+        log_headers.insert(
+            header::AUTHORIZATION,
+            "Bearer verify-secret".parse().unwrap(),
+        );
+        let wslog_ok = api_wslog(log_headers).await.into_response();
+        assert_eq!(wslog_ok.status(), StatusCode::OK);
+
+        hub.control.lock().unwrap().admin_token = prev;
+    }
+}

@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+set -euo pipefail
+: "${IIR_DEPLOY_DIR:?}" "${IIR_PYTHON:?}" "${IIR_MEDIAMTX_BIN:?}" "${IIR_KWS_KEYWORDS:?}"
+root=$(cd "$IIR_DEPLOY_DIR/.." && pwd)
+target_user="${USER:-$(id -un)}"
+iir_root="${IIR_OTA_ROOT:-/opt/iir}"
+# Verify write permission on /opt/iir (or IIR_OTA_ROOT) so OTA release/model symlinks can switch atomically.
+# 校验 /opt/iir（或 IIR_OTA_ROOT）目录写权限，确保 OTA 发布与模型软链可原子切换。
+if [ ! -d "$iir_root" ] || [ ! -w "$iir_root" ]; then
+    printf 'Error: %s does not exist or is not writable by %s. Run: sudo mkdir -p %s && sudo chown -R %s:%s %s\n' \
+        "$iir_root" "$target_user" "$iir_root" "$target_user" "$target_user" "$iir_root" >&2
+    exit 1
+fi
+# Verify current user belongs to the dialout group for /dev/iir_chassis serial access.
+# 校验当前用户是否属于 dialout 组，以保证具备 /dev/iir_chassis 底盘串口访问权限。
+if ! id -nG "$target_user" | tr ' ' '\n' | grep -qx 'dialout'; then
+    printf 'Error: user %s is not in the dialout group. Run: sudo usermod -aG dialout %s (then re-login)\n' \
+        "$target_user" "$target_user" >&2
+    exit 1
+fi
+unit_dir="$HOME/.config/systemd/user"
+if [ "${IIR_STRICT_FRESH_INSTALL:-0}" = "1" ]; then
+    for unit in "$IIR_DEPLOY_DIR"/systemd/*; do
+        test ! -e "$unit_dir/$(basename "$unit")" || {
+            printf 'Unit exists: %s\n' "$unit" >&2
+            printf 'Repair Python dependencies without reinstalling units: %s\n' \
+                "$IIR_DEPLOY_DIR/install-python-deps.sh" >&2
+            exit 1
+        }
+    done
+fi
+test "$($IIR_MEDIAMTX_BIN --version)" = v1.11.3
+venv_dir=$(dirname "$(dirname "$IIR_PYTHON")")
+if [ ! -x "$IIR_PYTHON" ]; then
+    python3 -m venv "$venv_dir"
+else
+    printf 'Reusing existing virtual environment: %s\n' "$venv_dir" >&2
+fi
+bash "$IIR_DEPLOY_DIR/install-python-deps.sh"
+"$IIR_PYTHON" -m pip install aiohttp numpy sherpa-onnx piper-tts "$root/Master/ROS/ros2_ws/src/iir_interaction"
+: "${IIR_ROS_SETUP:?}"
+set +u
+source "$IIR_ROS_SETUP"
+set -u
+colcon build --base-paths "$root/Master/ROS/ros2_ws/src" --packages-select iir_interfaces c50c_odom c50c_uart3 opi_robot iir_vision_rknn iir_interaction iir_navigation iir_navigation_vision --build-base "$root/Master/ROS/ros2_ws/build" --install-base "$root/Master/ROS/ros2_ws/install"
+prebuilt_web="$root/Master/Web-Next/target/aarch64-unknown-linux-musl/release/web_next"
+if command -v cargo >/dev/null 2>&1; then
+    cargo build --offline --release --manifest-path "$root/Master/Web-Next/Cargo.toml"
+elif [ -x "$prebuilt_web" ] || { [ -n "${IIR_WEB_BIN:-}" ] && [ -x "${IIR_WEB_BIN}" ]; }; then
+    printf 'cargo not installed on target; using prebuilt web_next binary\n' >&2
+else
+    printf 'Error: neither cargo nor a prebuilt web_next binary is available\n' >&2
+    exit 1
+fi
+bash "$IIR_DEPLOY_DIR/install-keywords.sh" "$IIR_DEPLOY_DIR/kws/keywords.txt" "$IIR_KWS_KEYWORDS"
+mkdir -p "$unit_dir"
+for unit in "$IIR_DEPLOY_DIR"/systemd/*; do
+    cp -n "$unit" "$unit_dir/"
+done
+systemctl --user daemon-reload
+# Disable conflicting legacy single-stack units so iir-* services keep exclusive hardware and ROS node ownership.
+# 禁用冲突的旧版单机服务，防止与 iir-* 栈抢占串口/雷达并造成重复节点与 CPU/TF 异常。
+for legacy_unit in \
+    c50c-chassis.service \
+    c50c-ekf.service \
+    c50c-localization.service \
+    c50c-nav2.service \
+    c50c-web-bridge.service \
+    c50c-web-next.service \
+    c50c-bootguard.service \
+    opi-robot.service \
+    dds-watchdog.service \
+    iir-stage4-nav-state.service; do
+    systemctl --user disable --now "$legacy_unit" 2>/dev/null || true
+done
+systemctl --user disable --now c50c-monitor.timer 2>/dev/null || true
+# Enable iir-ota-agent.service independently so it remains reachable outside iir.target.
+# 独立启用并启动 iir-ota-agent.service，确保其完全独立于 iir.target 保持在线。
+systemctl --user enable --now iir-ota-agent.service
+# Check systemd --user linger for cold-boot startup without interactive login; try enabling or print sudo hint.
+# 检查 systemd --user linger 状态以确保无登录冷启动；未开启时尝试开启或输出 sudo 开启提示。
+linger_state=$(loginctl show-user "$target_user" -p Linger 2>/dev/null | awk -F= '/^Linger=/{print $2}' || true)
+if [ "$linger_state" != "yes" ]; then
+    if ! loginctl enable-linger "$target_user" 2>/dev/null; then
+        printf 'Warning: systemd --user linger is not enabled for %s; run: sudo loginctl enable-linger %s\n' \
+            "$target_user" "$target_user" >&2
+    fi
+fi
+printf '%s\n' 'iir-ota-agent.service enabled independently. Review wp5.env and enable iir.target explicitly.'
