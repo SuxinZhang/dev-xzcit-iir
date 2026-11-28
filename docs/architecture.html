@@ -126,9 +126,9 @@
         <line x1="1000" y1="575" x2="934" y2="575" stroke="#c77700" stroke-width="1.5" marker-end="url(#arrow-orange)"/>
         <text x="966" y="567" fill="#6e6e73" font-size="7" text-anchor="middle">音频流</text>
 
-        <!-- motor_control -> D50A -->
+        <!-- motor_control -> 电机驱动板 -->
         <line x1="952" y1="838" x2="998" y2="838" stroke="#a1a1a6" stroke-width="1.5" marker-end="url(#arrowhead)"/>
-        <text x="975" y="830" fill="#6e6e73" font-size="7" text-anchor="middle">huart2</text>
+        <text x="975" y="830" fill="#6e6e73" font-size="7" text-anchor="middle">PWM</text>
 
         <!-- ============ REGIONS ============ -->
 
@@ -176,7 +176,7 @@
         <rect x="610" y="200" width="170" height="70" rx="12" fill="#ecf8ee" stroke="#bce4c3" stroke-width="1"/>
         <text x="695" y="222" fill="#1d1d1f" font-size="11" font-weight="600" text-anchor="middle">ROS Web Bridge</text>
         <text x="695" y="238" fill="#6e6e73" font-size="9" text-anchor="middle">WebSocket 桥</text>
-        <text x="695" y="252" fill="#6e6e73" font-size="8" text-anchor="middle">ROS ↔ 浏览器</text>
+        <text x="695" y="252" fill="#6e6e73" font-size="8" text-anchor="middle">ROS ↔ Web-Next :8088</text>
         <text x="695" y="264" fill="#188038" font-size="7" text-anchor="middle">iir-web-bridge.service</text>
 
         <!-- systemd iir.target -->
@@ -195,7 +195,7 @@
 
         <!-- DDS 总线 -->
         <rect x="210" y="478" width="740" height="22" rx="11" fill="#e8f6f8" stroke="#0e7c8c" stroke-width="1"/>
-        <text x="580" y="493" fill="#0e7c8c" font-size="8" text-anchor="middle">DDS 话题总线：/cmd_vel · /odom · /scan · /tf · /image_raw · /goal · /voice</text>
+        <text x="580" y="493" fill="#0e7c8c" font-size="8" text-anchor="middle">DDS 话题总线：/manual_cmd_vel · /auto_cmd_vel · /odom · /scan · /tf · /image_raw/compressed</text>
 
         <!-- c50c_uart3 -->
         <rect x="210" y="540" width="130" height="70" rx="12" fill="#ecf8ee" stroke="#bce4c3" stroke-width="1"/>
@@ -256,7 +256,7 @@
         <!-- safety_manager -->
         <rect x="600" y="800" width="150" height="76" rx="12" fill="#eeeefb" stroke="#cbcbef" stroke-width="1"/>
         <text x="675" y="822" fill="#1d1d1f" font-size="10" font-weight="600" text-anchor="middle">safety_manager</text>
-        <text x="675" y="838" fill="#6e6e73" font-size="8" text-anchor="middle">SOS/ESTOP/UV 门控</text>
+        <text x="675" y="838" fill="#6e6e73" font-size="8" text-anchor="middle">SOS/PE4/UART_TO/UV 门控</text>
         <text x="675" y="852" fill="#6e6e73" font-size="7" text-anchor="middle">App/safety</text>
 
         <!-- motor_control -->
@@ -265,9 +265,12 @@
         <text x="865" y="838" fill="#6e6e73" font-size="8" text-anchor="middle">PID · diff_kinematics</text>
         <text x="865" y="852" fill="#6e6e73" font-size="7" text-anchor="middle">App/control · App/kinematics</text>
 
+        <!-- D50A 预留说明（源码事实：app_tasks.c 实车 PWM + INA/INB，D50A RS485 轮询停用） -->
+        <text x="580" y="898" fill="#8e8e93" font-size="7" text-anchor="middle">huart2 → SP485EEN RS485：D50A 驱动监控为预留通路，实车已停用（d50a_alarm_mask 固定 0 · App/tasks/app_tasks.c）</text>
+
         <!-- HAL bar -->
         <rect x="210" y="916" width="740" height="24" rx="8" fill="#eeeefb" stroke="#cbcbef" stroke-width="1"/>
-        <text x="580" y="932" fill="#5856d6" font-size="8" text-anchor="middle">Core/Src (main.c · stm32f4xx_it.c) · Drivers/STM32 HAL · Middlewares/FreeRTOS · tests/firmware_unit</text>
+        <text x="580" y="932" fill="#5856d6" font-size="8" text-anchor="middle">Core/Src (main.c · stm32f4xx_it.c) · Drivers/STM32 HAL + BSP（motor · encoder · icm20948 · hc_sr04 等 12 个） · Middlewares/FreeRTOS · tests/firmware_unit</text>
 
         <!-- ============ 右列 ============ -->
 
@@ -286,9 +289,9 @@
 
         <!-- D50A -->
         <rect x="1000" y="800" width="150" height="60" rx="12" fill="#f4f4f6" stroke="#dcdce1" stroke-width="1"/>
-        <text x="1075" y="822" fill="#1d1d1f" font-size="10" font-weight="600" text-anchor="middle">D50A 电机驱动</text>
-        <text x="1075" y="838" fill="#6e6e73" font-size="8" text-anchor="middle">huart2 · App/tasks</text>
-        <text x="1075" y="852" fill="#6e6e73" font-size="7" text-anchor="middle">电机 PWM / 编码器</text>
+        <text x="1075" y="822" fill="#1d1d1f" font-size="10" font-weight="600" text-anchor="middle">电机驱动板</text>
+        <text x="1075" y="838" fill="#6e6e73" font-size="8" text-anchor="middle">PWM + INA/INB</text>
+        <text x="1075" y="852" fill="#6e6e73" font-size="7" text-anchor="middle">Drivers/BSP/motor</text>
 
         <!-- ============ LEGEND ============ -->
         <text x="180" y="978" fill="#1d1d1f" font-size="10" font-weight="600">图例</text>
@@ -324,7 +327,7 @@
         </div>
         <ul>
           <li>• <b>App/</b> 固件业务：protocol_v3 · safety · motor · kinematics · tasks</li>
-          <li>• <b>Core/</b> HAL 入口 (main.c) 与中断处理</li>
+          <li>• <b>Core/</b> HAL 入口 (main.c) 与中断处理 · <b>Drivers/BSP/</b> 12 个板级驱动</li>
           <li>• <b>Master/ROS/ros2_ws/</b> 9 个 ROS 2 包（底盘桥/里程计/导航/视觉/交互）</li>
           <li>• <b>Master/Web-Next/</b> Rust axum 服务 · <b>Master/Gateway|OTA|Web/</b> Python 服务</li>
           <li>• <b>deploy/</b> systemd 单元 + Caddy + 安装运维脚本 · <b>tests/</b> 固件单元测试</li>
@@ -338,9 +341,9 @@
         </div>
         <ul>
           <li>• STM32 UART3 ⇄ /dev/iir_chassis ⇄ c50c_uart3（protocol_v3 帧）</li>
-          <li>• DDS 话题：/cmd_vel · /odom · /scan · /tf · /image_raw</li>
-          <li>• Nav2 + EKF 负责导航定位，c50c_odom 提供里程计</li>
-          <li>• safety_manager 门控 SOS / PE4_ESTOP / UART_TO / UV / D50A</li>
+          <li>• DDS 话题：/manual_cmd_vel · /auto_cmd_vel · /odom · /scan · /tf</li>
+          <li>• motor_control 唯一 PWM 出口 → PWM + INA/INB 驱动板（D50A RS485 监控为预留，未启用）</li>
+          <li>• safety_manager 门控 SOS / PE4_ESTOP / UART_TO / UV（D50A 为预留故障位）</li>
         </ul>
       </div>
 

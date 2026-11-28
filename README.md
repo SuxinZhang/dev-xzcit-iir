@@ -21,6 +21,8 @@
 | `deploy/` | systemd 单元（`iir.target` 编排 15 个服务）、Caddy HTTPS、安装与运维脚本 |
 | `tests/` | 固件逻辑 pytest 单元测试 |
 
+> 注：实车电机驱动为 **PWM + INA/INB 驱动板**；D50A RS485 监控通路为预留未启用（`App/tasks/app_tasks.c` 中 `d50a_alarm_mask` 固定 0，`Drivers/BSP/d50a_rs485/` 仅保留驱动）。
+
 ## 数据链路
 
 ```mermaid
@@ -31,7 +33,7 @@ flowchart TB
     GW -. ota_state .-> OTA["OTA Agent"]
 
     subgraph HOST["OrangePi 5 Pro · ROS 2"]
-        BUS["DDS 话题总线：cmd_vel · odom · scan · tf · image_raw"]
+        BUS["DDS 话题总线：manual/auto_cmd_vel · odom · scan · tf · image_raw/compressed"]
         UART3["c50c_uart3 底盘串口桥"]
         NAV["Nav2 + EKF 导航定位"]
         VIS["iir_vision_rknn RKNN 视觉"]
@@ -45,7 +47,7 @@ flowchart TB
     BUS <--> VOICE
 
     subgraph MCU["STM32F407 固件（FreeRTOS）"]
-        FW["protocol_v3 · safety_manager · motor_control"]
+        FW["protocol_v3 · safety_manager · motor_control"] --> MOTOR["电机驱动板（PWM + INA/INB）"]
     end
 
     UART3 <-->|"UART3 · /dev/iir_chassis · protocol_v3 帧"| FW
