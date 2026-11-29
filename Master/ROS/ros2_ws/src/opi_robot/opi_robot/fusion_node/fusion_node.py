@@ -464,7 +464,9 @@ class FusionNode(Node):
     # ---------- 时间 ----------
 
     def now_s(self):
-        return self.get_clock().now().nanoseconds / 1e9
+        # Use monotonic clock so NTP / wall-clock jumps at boot cannot trip stale faults.
+        # 必须使用单调时钟，避免开机 NTP 校时跳变触发超声波/雷达陈旧故障锁存。
+        return monotonic()
 
     # ---------- 订阅 ----------
 
@@ -864,7 +866,9 @@ class FusionNode(Node):
         if msg is None:
             return None
         stamp = getattr(getattr(msg, 'header', None), 'stamp', None)
-        return frame_age_from_stamp(stamp, now)
+        clock = getattr(self, 'get_clock', None)
+        ros_now = clock().now().nanoseconds / 1e9 if callable(clock) else now
+        return frame_age_from_stamp(stamp, ros_now)
 
     def motion_verdict(self, msg=None, active=True, direction=None):
         """本拍的运动方向判定：自动命令、``/drive_safety``、页面状态共用。
@@ -1028,6 +1032,27 @@ class FusionNode(Node):
                     dock['checks'][direction] = {'blocked': blocked, 'reason': why}
                     if blocked and allowed:
                         allowed, reason = False, 'dock_%s' % why
+        reverse = {'allowed': False, 'left': False, 'right': False}
+        front_only = (not motion['blocked'] or
+                      (motion['direction'] == 'front' and
+                       motion['reason'] == 'front_blocked'))
+        if (result['action'] == 'stop' and ev['flowing'] and trusted_ok and
+                not us_deny and not dock['active'] and front_only):
+            scan = self.latest_scan
+            age = self.raw_frame_age(now)
+            if scan is not None and age is not None:
+                ranges = MC.sector_nearest_many(scan, MC.DIRECTIONS, self.body_geometry)
+                side = MC.side_nearest(scan, self.body_geometry)
+                checks = {}
+                for direction in ('rear', 'left', 'right'):
+                    blocked, _ = obstacle_blocked_checked(
+                        direction, scan, age, self.body_geometry,
+                        stop_distance=self.stop_d, stale_s=DEFAULT_SCAN_STALE_S,
+                        nearest=ranges, side=side)
+                    checks[direction] = not blocked
+                reverse['allowed'] = checks['rear']
+                reverse['left'] = checks['rear'] and checks['left']
+                reverse['right'] = checks['rear'] and checks['right']
         self.safety_seq += 1
         payload = {
             'v': SS.PERMISSION_SCHEMA,
@@ -1035,6 +1060,7 @@ class FusionNode(Node):
             'reason': reason,
             'seq': self.safety_seq,
             'ttl_s': self.safety_ttl_s,
+            'reverse': reverse,
             'raw': {'flowing': ev['flowing'], 'age': ev['age'],
                     'epoch': ev['epoch'], 'frames_ok': ev['frames_ok'],
                     'regressions': ev['regressions'],

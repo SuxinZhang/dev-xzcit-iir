@@ -56,9 +56,9 @@ class StraightCommandChain:
         self._arbiter.on_auto_cmd(vx, vy, vz, now)
 
     def set_safety_permission(self, allowed: bool, reason: str, ttl_s: float,
-                              now: float) -> None:
+                              now: float, *, reverse: dict | None = None) -> None:
         """安全许可（/drive_safety）。转发给仲裁器的有效期门。"""
-        self._arbiter.on_safety_permission(allowed, reason, ttl_s, now)
+        self._arbiter.on_safety_permission(allowed, reason, ttl_s, now, reverse=reverse)
 
     def set_sources(self, nav_publishers: int, demo_publishers: int,
                     manual_publishers: int | None = None,

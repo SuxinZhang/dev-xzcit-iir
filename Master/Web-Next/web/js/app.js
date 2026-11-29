@@ -1390,8 +1390,9 @@
     T($('ov-bat-num'), batNumText);
     T($('ov-bat-text'), bat.text || '无数据');
     var bar = $('ov-bat-pct');
-    if (typeof bat.percent === 'number' && bar._lastPct !== bat.percent) {
+    if (typeof bat.percent === 'number' && (bar._lastPct !== bat.percent || bar._lastCharging !== bat.charging)) {
       bar._lastPct = bat.percent;
+      bar._lastCharging = bat.charging;
       bar.style.width = bat.percent + '%';
       bar.style.background = bat.charging ? 'var(--accent)'
         : bat.percent < 25 ? 'var(--bad)'
