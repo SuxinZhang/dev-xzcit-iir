@@ -165,8 +165,8 @@ def generate_launch_description():
             name='fusion_node',
             output='screen',
             parameters=[{
-                # 停车距离取 0.4 m：2026-11-14 用户定（原 0.25 m）。
-                'stop_distance': 0.4,
+                # 雷达停车阈值为 0.3 m（2026-11-29 用户要求）。
+                'stop_distance': 0.3,
                 'slow_distance': 0.90,
                 'front_half_angle_deg': 30.0,
                 # 与底盘桥 PLACEHOLDER_MAX_LINEAR_MPS 保持一致，超限会被判 NAV_INVALID

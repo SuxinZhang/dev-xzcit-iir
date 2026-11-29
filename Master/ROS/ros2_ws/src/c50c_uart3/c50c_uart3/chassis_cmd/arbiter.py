@@ -167,6 +167,9 @@ class Arbiter:
         self._safety_reason: str | None = None
         self._safety_until: float | None = None
         self._last_safety_ok = False
+        self._reverse_permission: dict | None = None
+        self._reverse_until: float | None = None
+        self._reverse_manual_until: float | None = None
         self._external_stop_active = False
         self._guard_stop_active = False
         self._session_restart_pending = False
@@ -210,20 +213,24 @@ class Arbiter:
         }
 
     # ------------------------------------------------------------ 输入事件
-    def _arrival_kept(self, cmd: Command, now: float) -> Command | None:
+    def _arrival_kept(self, cmd: Command, now: float, *, nav: bool = False) -> Command | None:
         """命令到达时的缓存决策。
 
         运动门关闭（监督停车激活，或安全许可拒绝/过期/未建立）时到达的
         非零命令不入缓存——否则解除后旧命令会复活（任务书 §4.3：旧缓存
         保持失效，只有恢复后的新命令可被考虑）。零速命令仍保留用于判零。
         """
-        if self._stop_active or not self._safety_ok(float(now)):
+        if self._stop_active:
+            return self._drop_for_arrival_gate(cmd)
+        if not self._safety_ok(float(now)):
+            if nav and self._reverse_permits(cmd, float(now)):
+                return cmd
             return self._drop_for_arrival_gate(cmd)
         return cmd
 
     def on_nav_cmd(self, vx: float, vy: float, vz: float, now: float) -> None:
         cmd = Command(float(vx), float(vy), float(vz), float(now))
-        self._nav = self._arrival_kept(cmd, now)
+        self._nav = self._arrival_kept(cmd, now, nav=True)
         # nav 是手动遥控语义（外部程序）：与网页手动一样刷新占用窗
         self._manual_until = float(now) + self._manual_hold_s
 
@@ -234,6 +241,9 @@ class Arbiter:
     def on_manual_cmd(self, vx: float, vy: float, vz: float, now: float) -> None:
         """网页手动命令（/manual_cmd_vel）。零速也刷新占用窗。"""
         cmd = Command(float(vx), float(vy), float(vz), float(now))
+        if self._reverse_live(float(now)):
+            self._reverse_manual_until = float(now) + self._manual_hold_s
+            self._nav = self._drop_for_arrival_gate(self._nav)
         self._manual = self._arrival_kept(cmd, now)
         self._manual_until = float(now) + self._manual_hold_s
 
@@ -254,7 +264,7 @@ class Arbiter:
 
     # -------------------------------------------------------- 安全许可（T2）
     def on_safety_permission(self, allowed: bool, reason: str, ttl_s: float,
-                             now: float) -> None:
+                             now: float, *, reverse: dict | None = None) -> None:
         """安全许可输入（来自 fusion_node 的 /drive_safety）。
 
         - ``allowed=False``：立即拒绝。边沿（此前允许）丢弃全部缓存非零
@@ -268,6 +278,19 @@ class Arbiter:
         allowed = bool(allowed)
         if not allowed:
             was_ok = self._safety_ok(float(now))
+            had_reverse = self._reverse_until is not None
+            reverse_expired = had_reverse and not self._reverse_live(float(now))
+            eff = float(ttl_s)
+            if (reason == 'obstacle_stop' and isinstance(reverse, dict)
+                    and all(isinstance(reverse.get(key), bool)
+                            for key in ('allowed', 'left', 'right'))
+                    and reverse['allowed']
+                    and math.isfinite(eff) and eff > 0):
+                self._reverse_permission = reverse
+                self._reverse_until = float(now) + min(eff, self._safety_max_age_s)
+            else:
+                self._reverse_permission = None
+                self._reverse_until = None
             self._safety_deny = True
             self._safety_reason = str(reason or 'safety_denied')
             self._safety_until = None
@@ -280,6 +303,10 @@ class Arbiter:
                 # 由 _drop_nonzero 在缓存处丢弃，解除后没有旧命令可复活。
                 self._drop_cached_nonzero()
                 self._counts['dropped_safety'] += 1
+            elif had_reverse and (reverse_expired or
+                                  (self._nav is not None and not
+                                   self._reverse_permits(self._nav, float(now)))):
+                self._drop_cached_nonzero()
             return
         eff = float(ttl_s)
         if not (eff == eff) or eff <= 0:
@@ -287,6 +314,11 @@ class Arbiter:
             # 有效期，此前状态保持（等效于发布端静默，由既有时限兜底）。
             self._counts['safety_invalid'] += 1
             return
+        if self._reverse_until is not None:
+            self._drop_cached_nonzero()
+        self._reverse_permission = None
+        self._reverse_until = None
+        self._reverse_manual_until = None
         self._safety_deny = False
         self._safety_reason = str(reason or 'ok')
         self._safety_until = float(now) + min(eff, self._safety_max_age_s)
@@ -299,6 +331,22 @@ class Arbiter:
         if self._safety_until is None:
             return False
         return float(now) <= self._safety_until
+
+    def _reverse_live(self, now: float) -> bool:
+        return (self._reverse_permission is not None and
+                self._reverse_until is not None and now <= self._reverse_until)
+
+    def _reverse_permits(self, cmd: Command, now: float) -> bool:
+        if (not self._safety_deny or self._safety_reason != 'obstacle_stop' or
+                not self._reverse_live(now) or cmd.vx >= 0.0 or cmd.vy != 0.0 or
+                not math.isfinite(cmd.vx) or not math.isfinite(cmd.vz) or
+                (self._reverse_manual_until is not None and now <= self._reverse_manual_until)):
+            return False
+        if cmd.vz > 0.0:
+            return self._reverse_permission.get('left') is True
+        if cmd.vz < 0.0:
+            return self._reverse_permission.get('right') is True
+        return True
 
     def dock_enable_allowed(self, now: float) -> bool:
         """Require the active v3 session and the same stop/safety gates for docking.
@@ -657,7 +705,11 @@ class Arbiter:
             self._drop_cached_nonzero()
             self._counts['dropped_safety'] += 1
         self._last_safety_ok = safety_ok
-        if not safety_ok:
+        if not safety_ok and not self._reverse_live(now):
+            if self._reverse_until is not None:
+                self._drop_cached_nonzero()
+                self._reverse_permission = None
+                self._reverse_until = None
             if self._safety_deny:
                 return self._zero(ZeroReason.SAFETY_DENIED, now)
             if self._safety_until is not None:
@@ -712,6 +764,8 @@ class Arbiter:
                               else ZeroReason.ALL_SOURCES_ZERO, now)
 
         name, cmd = candidate
+        if not safety_ok and (name != 'nav' or not self._reverse_permits(cmd, now)):
+            return self._zero(ZeroReason.SAFETY_DENIED, now)
         if ambiguous:
             self._counts['dropped_ambiguous'] += 1
             return self._zero(ZeroReason.AMBIGUOUS_SOURCES, now)
