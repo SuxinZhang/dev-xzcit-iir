@@ -117,10 +117,8 @@ ros2 run tf2_ros static_transform_publisher \
     --frame-id base_link --child-frame-id imu_link &
 pids+=("$!")
 
-# Candidate camera pose fitted from ground points with the measured position fixed.
-# 相机位姿为固定实测位置后根据地面点拟合的候选值。
 ros2 run tf2_ros static_transform_publisher \
-    --x -0.165 --y 0 --z 0.70 --roll 0.0776910224 --pitch 0.6029775832 --yaw 0.0906940116 \
+    --x -0.20 --y 0 --z 0.35 --roll 0 --pitch 0.0523598776 --yaw 0 \
     --frame-id base_link --child-frame-id camera_link &
 pids+=("$!")
 
