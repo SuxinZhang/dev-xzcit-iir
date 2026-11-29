@@ -32,8 +32,6 @@ class LidarRunner:
                  bins=360, angle_offset_deg=0.0, origin='mirror',
                  range_min=0.02, range_max=12.0,
                  stale_point_age=DEFAULT_STALE_POINT_AGE,
-                 rear_mask_half_angle_deg=0.0,
-                 rear_mask_max_range=0.0,
                  mono=None):
         self.port = port
         self.baud = int(baud)
@@ -46,9 +44,6 @@ class LidarRunner:
         self.path_exists = path_exists
         # 单格测距最大保留时长（秒）；0 及以下表示不回退旧值，只保留本圈
         self.stale_point_age = float(stale_point_age)
-        # 车尾天线/摄像头立杆自遮挡掩膜（以 180° 为中心、<= rear_mask_max_range 置 NaN）
-        self.rear_mask_half_angle_deg = max(0.0, float(rear_mask_half_angle_deg))
-        self.rear_mask_max_range = max(0.0, float(rear_mask_max_range))
         self.layout = G.ScanLayout(bins=bins,
                                    angle_offset_deg=angle_offset_deg,
                                    origin=origin,
@@ -217,20 +212,10 @@ class LidarRunner:
 
     # ---------- 发布判定 ----------
 
-    def _is_rear_self_masked(self, idx, dist_m):
-        if self.rear_mask_max_range <= 0.0 or self.rear_mask_half_angle_deg <= 0.0:
-            return False
-        if dist_m > self.rear_mask_max_range:
-            return False
-        deg = self.layout.center_deg(idx)
-        delta = abs(((deg - 180.0 + 180.0) % 360.0) - 180.0)
-        return delta <= self.rear_mask_half_angle_deg
-
     def _build_scan(self, now_mono=None):
         """把环形数组转成 LaserScan 字段字典。
 
         超过 stale_point_age 没有新数据的格、越界值和 NaN 一律记为 inf。
-        命后方自遮挡掩膜（天线/立杆）的格记为 NaN，既不标障也不射线清空。
         ``max_point_age_s`` 是本帧所有**有效**测距值里最旧一个的年龄
         （单调时钟），供原始帧证据话题透出；一帧有效点都没有时为 None。
         LaserScan 消息本身没有逐点年龄字段，这是发布侧能给出的
@@ -246,9 +231,6 @@ class LidarRunner:
                 continue
             # 超出量程的点按无效处理（inf），不塞成 0 或量程上限
             if r != r or r < self.layout.range_min or r > self.layout.range_max:
-                continue
-            if self._is_rear_self_masked(i, r):
-                ranges[i] = math.nan
                 continue
             ranges[i] = r
             age = now_mono - t

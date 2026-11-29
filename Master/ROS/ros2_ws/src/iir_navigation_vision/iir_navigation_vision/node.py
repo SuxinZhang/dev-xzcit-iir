@@ -3,7 +3,6 @@
 """
 
 from pathlib import Path
-import math
 import time
 
 import rclpy
@@ -16,9 +15,6 @@ import yaml
 
 from .geometry import GroundProjection
 from .yolov5 import decode_image, decode_outputs, prepare_image, restore_boxes
-
-MAX_GROUND_RANGE_M = 1.8
-CONFIRM_DISTANCE_M = 0.15
 
 
 def load_projection(camera_path, ground_path):
@@ -96,30 +92,16 @@ class VisionNode(Node):
             CompressedImage, '/image_raw/compressed', self.on_image,
             qos_profile_sensor_data)
         self.runtime = runtime_factory(model)
-        self.previous_points = []
-        self.previous_stamp_ns = 0
 
     def publish_cloud(self, cloud):
         self.publisher.publish(cloud)
-
-    def reset_confirmation(self):
-        self.previous_points = []
-        self.previous_stamp_ns = 0
 
     def on_image(self, msg):
         stamp_ns = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
         age = (self.get_clock().now().nanoseconds - stamp_ns) / 1_000_000_000.0
         if stamp_ns == 0 or age < 0.0 or age > self.max_image_age:
-            self.reset_confirmation()
             self.get_logger().error('Camera frame timestamp is missing or stale')
             return
-        if self.previous_stamp_ns and stamp_ns <= self.previous_stamp_ns:
-            self.reset_confirmation()
-            self.get_logger().error('Camera frame timestamp did not increase')
-            return
-        if (self.previous_stamp_ns
-                and (stamp_ns - self.previous_stamp_ns) / 1_000_000_000.0 > self.max_image_age):
-            self.reset_confirmation()
         started = time.monotonic()
         try:
             image = decode_image(msg.data)
@@ -132,24 +114,15 @@ class VisionNode(Node):
             boxes = restore_boxes(boxes, scale, left, top, width, height)
             points = self.projector.project(boxes, width, height)
         except (ValueError, RuntimeError) as exc:
-            self.reset_confirmation()
             self.get_logger().error(f'Vision processing failed: {exc}')
             return
         if age + time.monotonic() - started > self.max_image_age:
-            self.reset_confirmation()
             self.get_logger().error('Vision inference exceeded the frame age limit')
             return
-        in_range = [point for point in points
-                    if math.hypot(point[0], point[1]) <= MAX_GROUND_RANGE_M]
-        confirmed = [point for point in in_range
-                     if any(math.hypot(point[0] - previous[0], point[1] - previous[1])
-                            <= CONFIRM_DISTANCE_M for previous in self.previous_points)]
-        self.previous_points = in_range
-        self.previous_stamp_ns = stamp_ns
         header = Header()
         header.stamp = msg.header.stamp
         header.frame_id = 'base_link'
-        self.publish_cloud(create_cloud_xyz32(header, confirmed))
+        self.publish_cloud(create_cloud_xyz32(header, points))
 
     def destroy_node(self):
         self.runtime.release()

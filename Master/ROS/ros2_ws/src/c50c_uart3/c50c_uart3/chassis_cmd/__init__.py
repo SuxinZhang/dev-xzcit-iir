@@ -120,13 +120,9 @@ def encode_speed_frame(vx: float, vz: float, vy: float = 0.0, *,
 # 上限是**占位值**，不是已标定的速度或停车距离：第一阶段的直行速度与
 # 停车距离都待现场确认（任务书 C）。桥把更小上限作为默认值，避免把固件
 # 的 3.5 m/s 静默截断上限当作可用速度。
-# Placeholder line-speed cap in m/s; 1.0 is the authoritative normal bridge cap.
-# 线速度占位上限（m/s）；1.0 为 2026-11-27 用户定案的正常桥限速。
-# The firmware/Tender hard cap remains 1.3 m/s; the old 0.4 task value is superseded.
-# 固件/标书硬上限仍为 1.3 m/s；旧任务 0.4 值已被取代。
-PLACEHOLDER_MAX_LINEAR_MPS = 1.0
-# Angular-speed placeholder cap in rad/s: 1.0 covers the web 0.4/0.8 gears with margin.
-# 角速度占位上限（rad/s）：1.0 覆盖网页 0.4/0.8 挡位并保留裕量；固件 3.5 硬上限不变。
+# 线速度上限（m/s）。0.3 为人工设定的操作上限，不是实测标定值。
+# 0.4 与网页巡航档一致（2026-11-13 用户要求：三处统一为 0.4，不留歧义）。
+PLACEHOLDER_MAX_LINEAR_MPS = 0.4
 PLACEHOLDER_MAX_ANGULAR_RAD_S = 1.0
 
 

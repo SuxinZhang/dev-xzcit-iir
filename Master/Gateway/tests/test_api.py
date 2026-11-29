@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.backends import FakeCaptureBackend, RosCaptureBackend
+from app.backends import FakeCaptureBackend
 from app.main import create_app
 from app.settings import Settings
 
@@ -120,80 +120,3 @@ def test_websocket_receives_snapshot_and_alert(client):
         alert = websocket.receive_json()
         assert alert['t'] == 'inspection_alert'
         assert alert['record']['inspection_point'] == 'B-02'
-
-
-def test_capture_only_ros_result_reaches_history_media_and_websocket(tmp_path):
-    """Keep a capture-only ROS response usable through all gateway routes.
-    验证纯抓拍 ROS 响应可经网关路由、历史和推送访问。
-    """
-    class Request:
-        pass
-
-    class Client:
-        def wait_for_service(self, timeout_sec):
-            return True
-
-        def call_async(self, request):
-            assert request.inspection_point == 'waypoint-1'
-            assert request.source == 'patrol'
-            return Future()
-
-    class Future:
-        def done(self):
-            return True
-
-        def result(self):
-            return SimpleNamespace(
-                success=True, capture_id='cap-1', image_path=str(image_path),
-                annotated_path='', result_json=json.dumps({
-                    'created_at': '2026-11-28T12:00:00Z',
-                    'inspection_point': 'waypoint-1', 'source': 'patrol',
-                    'backend': 'passthrough', 'defects': [],
-                    'summary': {'defect_count': 0, 'severity': 'none'},
-                    'inference_ms': 1.0,
-                }))
-
-    class Ros:
-        @staticmethod
-        def spin_until_future_complete(node, future, timeout_sec):
-            pass
-
-    from types import SimpleNamespace
-    import json
-    import threading
-
-    media_dir = tmp_path / 'media'
-    media_dir.mkdir()
-    image_path = media_dir / 'cap-1.jpg'
-    image_path.write_bytes(b'camera-jpeg')
-    settings = Settings(backend='ros', media_dir=media_dir,
-                        history_file=tmp_path / 'history.jsonl',
-                        admin_token='test-token')
-
-    def backend_factory(config, history):
-        backend = RosCaptureBackend.__new__(RosCaptureBackend)
-        backend._settings = config
-        backend._history = history
-        backend._lock = threading.Lock()
-        backend._node = None
-        backend._client = Client()
-        backend._service_type = SimpleNamespace(Request=Request)
-        backend._rclpy = Ros()
-        backend._owns_context = False
-        return backend
-
-    with TestClient(create_app(settings, backend_factory=backend_factory)) as test_client:
-        with test_client.websocket_connect('/ws/inspection') as websocket:
-            assert websocket.receive_json()['t'] == 'inspection_snapshot'
-            response = test_client.post('/api/inspection/capture', json={
-                'inspection_point': 'waypoint-1', 'source': 'patrol', 'archive': True,
-            }, headers=AUTH_HEADERS)
-            assert response.status_code == 200
-            record = response.json()
-            assert record['backend'] == 'passthrough'
-            assert record['defects'] == []
-            assert record['annotated_url'] == ''
-            assert test_client.get(record['image_url']).content == b'camera-jpeg'
-            assert websocket.receive_json()['record']['capture_id'] == 'cap-1'
-        assert test_client.get('/api/inspection/history').json()['items'][0]['capture_id'] == 'cap-1'
-        assert test_client.get('/api/inspection/cap-1').json()['image_url'] == '/media/cap-1.jpg'

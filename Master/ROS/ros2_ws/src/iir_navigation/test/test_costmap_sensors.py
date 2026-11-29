@@ -31,7 +31,6 @@ PARAMS = (Path(__file__).resolve().parents[4] / 'nav2' /
 def costmap(tmp_path_factory):
     config = yaml.safe_load(PARAMS.read_text(encoding='utf-8'))
     local = config['local_costmap']['local_costmap']
-    local['ros__parameters']['vision_layer']['enabled'] = True
     config_path = tmp_path_factory.mktemp('wp3_costmap') / 'params.yaml'
     config_path.write_text(yaml.safe_dump({'costmap': {'costmap': local}}),
                            encoding='utf-8')
@@ -190,45 +189,9 @@ def test_projected_vision_respects_the_minimum_range(costmap):
     assert received_grid and costmap.cloud.get_subscription_count() > 0
 
 
-def test_projected_vision_respects_the_maximum_range(costmap):
-    wait_for_cost(costmap, lambda: publish_vision(costmap, [[1.65, 0.0, 0.1]]),
-                  1.65, 0.0, marked=True)
-    wait_for_cost(costmap, lambda: publish_vision(costmap, []),
-                  1.65, 0.0, marked=False)
-    deadline = time.monotonic() + 2.0
-    received_grid = False
-    while time.monotonic() < deadline:
-        publish_vision(costmap, [[1.85, 0.0, 0.1]])
-        rclpy.spin_once(costmap, timeout_sec=0.1)
-        grid = costmap.grid
-        if grid is None:
-            continue
-        col = math.floor((1.85 - grid.info.origin.position.x) / grid.info.resolution)
-        row = math.floor((0.0 - grid.info.origin.position.y) / grid.info.resolution)
-        observed = max(grid.data[r * grid.info.width + c]
-                       for r in range(row - 1, row + 2)
-                       for c in range(col - 1, col + 2))
-        assert observed < 90
-        received_grid = True
-    assert received_grid and costmap.cloud.get_subscription_count() > 0
-
-
-def test_vision_observation_expires_when_the_camera_stops(costmap):
-    """Clear a stale visual obstacle without clearing the LiDAR layer.
-    清除过期视觉障碍，同时保留雷达图层。
-    """
-    wait_for_cost(costmap, lambda: publish_vision(costmap, [[1.0, 0.7, 0.1]]),
-                  1.0, 0.7, marked=True)
-    started = time.monotonic()
-    wait_for_cost(costmap, lambda: None, 1.0, 0.7, marked=False)
-    assert time.monotonic() - started < 2.0
-    test_lidar_marks_the_local_costmap(costmap)
-
-
-def test_a_timed_out_vision_source_does_not_block_the_costmap(tmp_path):
+def test_a_timed_out_vision_source_marks_the_costmap_not_current(tmp_path):
     params = yaml.safe_load(PARAMS.read_text(encoding='utf-8'))
     values = params['local_costmap']['local_costmap']['ros__parameters']
-    values['vision_layer']['enabled'] = True
     config_path = tmp_path / 'params.yaml'
     config_path.write_text(yaml.safe_dump({'costmap': {'costmap':
                            {'ros__parameters': values}}}), encoding='utf-8')

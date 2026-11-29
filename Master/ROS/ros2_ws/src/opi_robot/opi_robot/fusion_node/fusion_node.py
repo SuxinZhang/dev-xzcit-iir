@@ -489,13 +489,8 @@ class FusionNode(Node):
                      math.isfinite(vx) and math.isfinite(wz))
         except (TypeError, KeyError, ValueError):
             valid = False
-        prev = self._dock_target
         self._dock_target = ((active, generation, session, float(vx), float(wz), self.now_s())
                              if valid else None)
-        # 红外回充目标代次更新时立即触发一拍安全许可发布，避免等 100 ms 定时周期导致
-        # 频繁微调切换时上位机许可握手赶不上代次跳变。
-        if valid and active and (prev is None or not prev[0] or prev[1] != generation):
-            self._decide_safe()
 
     def on_scan(self, msg):
         now = self.now_s()
@@ -1016,10 +1011,8 @@ class FusionNode(Node):
                 allowed, reason = False, 'dock_target_stale'
             else:
                 directions = []
-                if vx > 0.0:
-                    directions.append('front')
-                # 红外自动回充倒车（vx < 0）需要物理接触车尾充电桩，不能用 0.40 m 后向停障门限拦停；
-                # 前向与左右转向安全检查、目标新鲜度及传感器保活仍完整保留。
+                if vx != 0.0:
+                    directions.append('front' if vx > 0.0 else 'rear')
                 if wz != 0.0:
                     directions.append('left' if wz > 0.0 else 'right')
                 scan = self.latest_scan

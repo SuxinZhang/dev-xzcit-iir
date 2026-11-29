@@ -194,14 +194,8 @@ class C50CUart3Node(Node):
         self.declare_parameter('drive_firmware_protocol',
                                DEFAULT_FIRMWARE_PROTOCOL)
         # Configurable maximum linear speed limit (m/s) for the v3 command arbiter.
-        # Default 1.0 m/s (2026-11-27 authoritative value; firmware hard limit 1.3 m/s).
-        # 可配置的 v3 指令仲裁器线速度上限（m/s，默认 1.0 m/s；固件硬上限 1.3 m/s）。
-        self.declare_parameter('drive_max_linear_mps', 1.0)
-        # Configurable maximum angular speed limit (rad/s) for the v3 command arbiter.
-        # Default 1.0 rad/s covers the web 0.4/0.8 gears; firmware hard limit 3.5 rad/s.
-        # 可配置的 v3 指令仲裁器角速度上限（rad/s，默认 1.0 rad/s；
-        # 覆盖网页 0.4/0.8 挡位，固件硬上限 3.5 rad/s）。
-        self.declare_parameter('drive_max_angular_rad_s', 1.0)
+        # 可配置的 v3 指令仲裁器线速度上限（m/s，默认保持已验证的 0.4 m/s）。
+        self.declare_parameter('drive_max_linear_mps', 0.4)
 
         device = self.get_parameter('device').value
         if not device:
@@ -306,8 +300,6 @@ class C50CUart3Node(Node):
             self.get_parameter('drive_firmware_protocol').value)
         self._drive_max_linear_mps = float(
             self.get_parameter('drive_max_linear_mps').value)
-        self._drive_max_angular_rad_s = float(
-            self.get_parameter('drive_max_angular_rad_s').value)
         if self._drive_firmware_protocol not in FIRMWARE_PROTOCOLS:
             raise RuntimeError(
                 f'drive_firmware_protocol={self._drive_firmware_protocol!r} '
@@ -817,15 +809,7 @@ class C50CUart3Node(Node):
 
     def _on_dock_safety(self, msg: String) -> None:
         with self._drive_lock:
-            now = time.monotonic()
-            self._dock_safety.on_permission(msg.data, now)
-            generation = self._dock_safety.permitted_generation(now)
-            if (generation is not None and self._drive_bridge is not None and
-                    self._drive_wiring is not None and
-                    self._guard_wiring is not None and
-                    self._guard_wiring.bridge is not None and
-                    not self._guard_wiring.bridge.guard.stopped):
-                self._drive_bridge.chain.send_dock_permission(generation, now)
+            self._dock_safety.on_permission(msg.data, time.monotonic())
 
     def _handle_ext_frame(self, ext: ExtTelemetryFrame) -> None:
         """Publish decoded 11-byte 0x7C..0x7E safety and auto-dock telemetry topics.
@@ -869,7 +853,6 @@ class C50CUart3Node(Node):
                 KeyValue(key='allow_recharge', value=str(ext.allow_recharge).lower()),
                 KeyValue(key='dock_hw_present', value=str(ext.dock_hw_present).lower()),
                 KeyValue(key='nav_walk', value=str(ext.nav_walk).lower()),
-                KeyValue(key='motion_revoked', value=str(ext.motion_revoked).lower()),
                 KeyValue(key='charging_current_ma', value=str(ext.charging_current_ma)),
                 KeyValue(key='ir_mask', value=str(ext.ir_mask)),
                 KeyValue(key='red_state', value=str(ext.red_state)),
@@ -1044,8 +1027,7 @@ class C50CUart3Node(Node):
                 enabled=self._drive_input_enable,
                 tick_period_s=self._drive_tick_period_s,
                 firmware_protocol=self._drive_firmware_protocol,
-                max_linear_mps=getattr(self, '_drive_max_linear_mps', None),
-                max_angular_rad_s=getattr(self, '_drive_max_angular_rad_s', None))
+                max_linear_mps=getattr(self, '_drive_max_linear_mps', None))
         except ValueError as exc:
             self.get_logger().error(f'直行命令桥参数不合法：{exc}')
             self._drive_enabled = False

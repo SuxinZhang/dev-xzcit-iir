@@ -14,8 +14,8 @@ def generate_launch_description():
     """
     return LaunchDescription([
         DeclareLaunchArgument(
-            'backend', default_value='passthrough',
-            description='Capture backend: passthrough, auto, rknn, or mock. / 抓拍后端：passthrough、auto、rknn 或 mock。'),
+            'backend', default_value='auto',
+            description='Inference backend: auto, rknn, or mock. / 推理后端：auto、rknn 或 mock。'),
         DeclareLaunchArgument(
             'model_file', default_value='',
             description='Absolute path of the RKNN model file. / RKNN 模型文件的绝对路径。'),

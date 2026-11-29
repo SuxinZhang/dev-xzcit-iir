@@ -28,9 +28,6 @@ lidar_node:
     # Align LiDAR scan zero angle with chassis front (+90 deg offset in mirror mode).
     # 对齐雷达 0° 与车头正前（mirror 模式下 +90° 偏置）。
     angle_offset_deg: 90.0
-    # 车尾天线与摄像头立杆自遮挡掩膜（实测位于 165°~195°、0.25~0.31 m，输出 NaN 避免 Nav2 误判自碰）
-    rear_mask_half_angle_deg: 20.0
-    rear_mask_max_range: 0.35
     # 最后一次 CRC 正确帧超时（秒）。待实测值，不满足停车安全要求
     frame_timeout: 0.5
     recovery_coverage: 0.9

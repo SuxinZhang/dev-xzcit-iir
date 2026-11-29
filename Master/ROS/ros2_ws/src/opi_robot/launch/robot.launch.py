@@ -153,9 +153,6 @@ def generate_launch_description():
                 # Rotate LiDAR scan +90 deg in mirror mode so physical front (previously LEFT) aligns with 0 deg (TOP).
                 # 在 mirror 模式下叠加 +90° 偏置，使车头正前与 /scan 0°（雷达正上方）严格对齐。
                 'angle_offset_deg': 90.0,
-                # 车尾天线与摄像头立杆自遮挡掩膜（实测位于 165°~195°、0.25~0.31 m，输出 NaN 避免 Nav2 误判自碰）
-                'rear_mask_half_angle_deg': 20.0,
-                'rear_mask_max_range': 0.35,
                 'frame_timeout': 0.5,
                 'recovery_coverage': 0.9,
                 'reconnect_interval': 2.0,

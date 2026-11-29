@@ -155,6 +155,27 @@
   }
 
   /**
+   * 中间省略：文本超宽时保头保尾（尾段常含频段后缀 _5G 这类关键信息），
+   * CSS text-overflow 只会截尾所以这里用 JS 拼 head…tail。按 scrollWidth
+   * 估平均字宽得出字符预算，比例字体估算有偏差，超宽时逐字符回退兜底。
+   */
+  function midEllide(el, text) {
+    T(el, text);
+    if (el.scrollWidth <= el.clientWidth) return;
+    var cw = el.scrollWidth / text.length;
+    var n = Math.max(3, Math.floor(el.clientWidth / cw) - 1);
+    var head = Math.ceil((n - 1) / 2), tail = n - 1 - head;
+    var s2 = text.slice(0, head) + '…' + text.slice(text.length - tail);
+    T(el, s2);
+    var tries = 3;
+    while (el.scrollWidth > el.clientWidth && tries-- > 0 && s2.length > 4) {
+      head = Math.max(1, head - 1);
+      s2 = text.slice(0, head) + '…' + text.slice(text.length - tail);
+      T(el, s2);
+    }
+  }
+
+  /**
    * 危险按钮的二次确认：第一次点击只把按钮切成「确认态」（文案换成确认
    * 语 + warn 描边），3 秒内再点才执行；超时或失焦自动还原。不弹窗——
    * 极简裁决下危险操作原地确认即可；急停（btn-estop）不走这里，必须一击
@@ -1354,15 +1375,8 @@
       });
     }
 
-    var modeLabel = st.mode === 'fake' ? '仿真' : '实车';
-    if (st.boot && st.boot.initializing) {
-      modeLabel += ' · 开机静止 ' + Math.max(0, Math.ceil(st.boot.remain_s)) + 's';
-    }
-    T($('chip-mode'), modeLabel);
-
     // 底盘
     var ch = st.chassis || {};
-    led($('ov-ch-led'), ch.state === 'fresh' ? 'on' : ch.state === 'stale' ? 'bad' : 'off');
     T($('ov-ch-state'), ch.state === 'fresh' ? '在线' : ch.state === 'stale' ? '超时' : '未知');
     T($('ov-ch-vx'), num(ch.vx_m_s, 1, ' m/s'));
     T($('ov-ch-mileage'), num(ch.mileage_m, 1, ' m'));
@@ -1370,7 +1384,6 @@
     // Display both real-time pack voltage and calibrated SOC percentage (e.g. "24.0 V · 100%").
     // 同时展示实时电池电压与标定电量百分比（如“24.0 V · 100%”）。
     var bat = st.battery || {};
-    led($('ov-bat-led'), bat.state === 'ok' ? 'on' : bat.state === 'warn' ? 'warn' : bat.state === 'bad' ? 'bad' : 'off');
     var batVText = typeof bat.voltage_v === 'number' ? bat.voltage_v.toFixed(1) + ' V' : '';
     var batPctText = typeof bat.percent === 'number' ? bat.percent + '%' : '';
     var batNumText = (batVText && batPctText) ? (batVText + ' · ' + batPctText) : (batPctText || batVText || '—');
@@ -1387,13 +1400,13 @@
 
     // 超声波读数不上概览（只作安全门）；设备节点卡只显其健康状态（见下）
 
-    // 系统卡 2×2 圆形仪表：CPU/GPU/内存（环弧=占用，环内百分比）+ 温度
+    // 系统卡 2×2 圆形仪表：CPU/NPU/内存（环弧=占用，环内百分比）+ 温度
     // （环弧按 0-100℃ 线性、环内 0.1℃ 精度）；≥85% 或 ≥85℃ 整环变红。
     // 磁盘占用已从界面撤除（用户定版，sysinfo 仍采集）。
     var sys = st.sys;
     var SYS_CIRC = 188.4956;
     if (sys && typeof sys === 'object') {
-      [['ov-sys-cpu', 'cpu'], ['ov-sys-gpu', 'gpu'],
+      [['ov-sys-cpu', 'cpu'], ['ov-sys-npu', 'npu'],
        ['ov-sys-mem', 'mem']].forEach(function (p) {
         var v = sys[p[1]];
         var ok = typeof v === 'number';
@@ -1426,9 +1439,8 @@
         twrap.classList.toggle('hot', tOk && temp >= 75 && temp < 85);
       }
       setB(tb, tb.textContent, tOk && temp >= 85 ? false : tOk && temp >= 75 ? 'warn' : null);
-      led($('ov-sys-led'), sys.cpu != null ? 'on' : 'off');
     } else {
-      ['ov-sys-cpu', 'ov-sys-gpu', 'ov-sys-mem', 'ov-sys-temp'].forEach(function (id) {
+      ['ov-sys-cpu', 'ov-sys-npu', 'ov-sys-mem', 'ov-sys-temp'].forEach(function (id) {
         var b = $(id);
         T(b, '—');
         var wrap = b.closest('.sys-donut');
@@ -1438,12 +1450,10 @@
           wrap.classList.remove('warn', 'hot');
         }
       });
-      led($('ov-sys-led'), 'off');
     }
 
     // 任务（命令行已撤：与底盘卡速度重复）
     var task = st.task || {};
-    led($('ov-task-led'), task.state && task.state !== 'idle' ? 'on' : 'off');
     T($('ov-task-text'), task.state === 'idle' ? '空闲' : (task.text || '—'));
     setB($('ov-task-ch'), task.channel ? '就绪' : '断开', !!task.channel);
 
@@ -1528,7 +1538,6 @@
     var bad = issues.length > 0;
     var alarmed = {};
     issues.forEach(function (i) { if (i.ov) alarmed[i.ov] = true; });
-    led($('ov-verdict-led'), bad ? 'bad' : 'on');
     T($('ov-verdict-text'), bad ? issues.length + ' 项异常' : '一切正常');
     T($('ov-verdict-detail'), bad ? issues.map(function (i) { return i.text; }).join(' · ')
                                   : '遥测与节点全部在线');
@@ -1567,7 +1576,6 @@
     var lic = ui.lic;
     var online = ui.rtt != null;
     led($('led-conn'), online ? (lic.state === 'ok' ? 'on' : 'warn') : 'bad');
-    T($('chip-rtt'), ui.rtt != null ? ui.rtt + ' ms' : '—');
     var licLabel;
     if (lic.state === 'ok') licLabel = '许可 正常';
     else licLabel = '许可 ' + licText(lic.state);
@@ -1575,17 +1583,18 @@
     // 许可不再占概览卡：状态在顶栏 chip，异常/锁停只走判读条文案与登录后的控制页提示
     // 网络卡：控制链路与延迟是客户端实测值；WiFi 行等实车 iw 采集器接入
     var netOn = ui.rtt != null;
-    led($('ov-net-led'), netOn ? 'on' : 'bad');
     setB($('ov-net-conn'), netOn ? '在线' : '离线', netOn);
-    T($('ov-net-rtt'), netOn ? ui.rtt + ' ms' : '—');
+    // 延迟行只留信号格（用户定版：格子替代 ms 数值）；格数即质量档，aria 同步
     var net = (Store.state.status || {}).network;
     var hasWifi = net && typeof net === 'object' && net.ssid;
-    T($('ov-net-wifi'), hasWifi ? net.ssid : '无数据');
+    midEllide($('ov-net-wifi'), hasWifi ? net.ssid : '无数据');
     // 强度不再写 dBm 文本，改四格信号柱（实格 currentColor、空格底色）
     var bars = hasWifi ? netWiFiBars(net) : 0;
     document.querySelectorAll('#ov-net-sig rect').forEach(function (r, i) {
       r.classList.toggle('on', i < bars);
     });
+    var sig = $('ov-net-sig');
+    if (sig) sig.setAttribute('aria-label', '链路信号 ' + bars + '/4 格');
     renderVerdict(Store.state.status);
   }
 

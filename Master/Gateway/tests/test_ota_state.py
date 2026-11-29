@@ -476,14 +476,6 @@ def test_bridge_shim_preserves_ota_timestamp_and_reports_nav_ready(monkeypatch):
             'nav': {'client': True, 'state': 'idle'},
         },
     })
-    captured = []
-    hook_module = types.ModuleType('opi_robot.web_node.inspection_capture')
-    hook_module.build_capture_hook = lambda node: lambda index, point: captured.append((index, point))
-    monkeypatch.setitem(sys.modules, 'opi_robot', types.ModuleType('opi_robot'))
-    monkeypatch.setitem(sys.modules, 'opi_robot.web_node', types.ModuleType('opi_robot.web_node'))
-    monkeypatch.setitem(sys.modules, 'opi_robot.web_node.inspection_capture', hook_module)
-    shim.dispatch_command({'c': 'inspection_capture', 'index': 2})
-    assert captured == [(2, {})]
     shim._patrol_tick()
     published = shim._pub_patrol.messages
     assert len(published) == 2

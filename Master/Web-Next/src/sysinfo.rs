@@ -1,4 +1,4 @@
-//! 系统占用采集器（CPU / GPU / 内存 / 磁盘）：ros 模式（非 fake）每 5 秒
+//! 系统占用采集器（CPU / NPU / 内存 / 磁盘）：ros 模式（非 fake）每 5 秒
 //! 用 `spawn_blocking` 采样一次，结果写进进程级槽；`/api/state` 与
 //! `{t:"status"}` 的 `status.sys` 从这里取快照（fake 模式保持 null，
 //! fake.rs 不参与）。
@@ -6,8 +6,10 @@
 //! 板上事实（2026-11-22，RK3588 OrangePi 5 Pro）：
 //! - CPU 聚合占用取 /proc/stat 首行，与上次采样做差分（首拍无前值，
 //!   cpu 字段缺失，前端显示 —）；
-//! - GPU 是 Mali，利用率在 `/sys/class/devfreq/fb000000.gpu/load`，格式
-//!   `<util>@<freq>Hz`（实测 `0@300000000Hz`）；
+//! - NPU 用 RKNPU debugfs 的真实分核负载 `/sys/kernel/debug/rknpu/load`
+//!   （驱动 v0.9.8，格式 `NPU load:  Core0:  0%, …`，三核取峰值）。不用
+//!   devfreq 的 `fdab0000.npu/load`——实测恒报 100%、20h 零调频，统计坏；
+//!   debugfs 读权限由 iir-rknpu-dbgperm.service 开机放行（最小授权）。
 //! - 内存取 /proc/meminfo 的 (MemTotal − MemAvailable) / MemTotal
 //!   （实测 8G，含页缓存回收的可用量，比 used/MemTotal 更贴近体感）；
 //! - 磁盘取 `df -P /` 的 Capacity 列（root 在 /dev/mmcblk0p1，实测 4%）；
@@ -29,8 +31,9 @@ use crate::Config;
 const POLL_SECS: u64 = 5;
 /// df 命令超时（coreutils timeout，秒）。
 const DF_TIMEOUT_SECS: u64 = 2;
-/// GPU devfreq 路径（RK3588 Mali 固定挂这里；路径缺失 → gpu 字段缺省）。
-const GPU_LOAD_PATH: &str = "/sys/class/devfreq/fb000000.gpu/load";
+/// RKNPU debugfs 负载文件（读权限由 iir-rknpu-dbgperm.service 放行；
+/// 路径缺失或不可读 → npu 字段缺省）。
+const NPU_LOAD_PATH: &str = "/sys/kernel/debug/rknpu/load";
 /// SoC 主温度区（thermal_zone0 = soc-thermal，毫摄氏度整数）。
 const SOC_THERMAL_ZONE: &str = "/sys/class/thermal/thermal_zone0/temp";
 
@@ -97,11 +100,26 @@ fn cpu_jiffies() -> Option<(u64, u64)> {
     Some((total, idle))
 }
 
-/// Mali devfreq load：`<util>@<freq>Hz` → util（0-100，取整）。
-fn gpu_load() -> Option<u32> {
-    let raw = std::fs::read_to_string(GPU_LOAD_PATH).ok()?;
-    let util = raw.split('@').next()?.trim().parse::<u32>().ok()?;
-    Some(util.min(100))
+/// RKNPU debugfs load：`NPU load:  Core0: 12%, Core1:  0%, Core2:  0%,`
+/// → 三核取峰值（RKNN 单模型常驻单核，峰值核更能反映瓶颈）。
+fn npu_load() -> Option<u32> {
+    let raw = std::fs::read_to_string(NPU_LOAD_PATH).ok()?;
+    let loads: Vec<u32> = raw
+        .split("Core")
+        .skip(1)
+        .filter_map(|seg| {
+            // 段形如 "0:  12%, "——首个冒号后、百分号前即该核占用
+            seg.split('%')
+                .next()?
+                .rsplit(':')
+                .next()?
+                .trim()
+                .parse::<u32>()
+                .ok()
+        })
+        .collect();
+    let max = loads.iter().max()?;
+    Some((*max).min(100))
 }
 
 /// 内存占用百分比：(MemTotal − MemAvailable) / MemTotal × 100。
@@ -168,7 +186,7 @@ fn collect(prev: Option<(u64, u64)>) -> (Value, Option<(u64, u64)>) {
     };
     let v = json!({
         "cpu": cpu,
-        "gpu": gpu_load(),
+        "npu": npu_load(),
         "mem": mem_pct(),
         "disk": disk_pct(),
         "temp": soc_temp(),
@@ -191,10 +209,11 @@ mod tests {
     }
 
     #[test]
-    fn gpu_load_format() {
-        // load 文件格式 <util>@<freq>Hz；真机有 /sys/class/devfreq，
-        // 容器里多半没有 → None 也是合法结果（不 panic 即契约）。
-        if let Some(v) = gpu_load() {
+    fn npu_load_format() {
+        // load 文件为 debugfs 的 `NPU load:  Core0: …%`；真机已由
+        // iir-rknpu-dbgperm.service 放行，容器里多半没有 → None 也是
+        // 合法结果（不 panic 即契约）。
+        if let Some(v) = npu_load() {
             assert!(v <= 100);
         }
     }

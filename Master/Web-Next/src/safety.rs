@@ -837,13 +837,10 @@ impl Hub {
         let directions: &[(&str, f64, f64)] = &[
             ("forward", 1.0, 0.0),
             ("reverse", -1.0, 0.0),
-            // Blueprint §4.3(1) uses backward, the old implementation uses reverse: accept both.
             // 蓝图 §4.3(1) 用 backward，旧实现用 reverse：两者都收。
             ("backward", -1.0, 0.0),
-            // REP-103: +wz is counter-clockwise (left turn); the firmware uses the same sign.
-            // REP-103：+wz 为逆时针（左转），固件同号；2026-11-28 架空实测确认网页左右曾相反。
-            ("left", 0.0, 1.0),
-            ("right", 0.0, -1.0),
+            ("left", 0.0, -1.0),
+            ("right", 0.0, 1.0),
         ];
         let Some((_, x_sign, z_sign)) = directions.iter().find(|(name, _, _)| *name == direction)
         else {
@@ -1615,34 +1612,5 @@ mod tests {
         assert!(auth_live);
         assert!(auth_ctrl);
         assert!(hub.has_live_control());
-    }
-
-    /// REP-103 steering signs: left commands +wz (CCW), right commands -wz.
-    /// REP-103 转向符号：左转下发 +wz（逆时针），右转下发 -wz；
-    /// 2026-11-28 架空实测确认网页左右曾相反。
-    #[test]
-    fn test_manual_left_right_sign_follows_rep103() {
-        let hub = test_hub();
-        hub.control.lock().unwrap().admin_token = Some("token".into());
-        assert!(hub.manual_login_token_with_session(1, "token", None));
-        {
-            let mut ctl = hub.control.lock().unwrap();
-            ctl.locked = false;
-            ctl.lock_reason.clear();
-        }
-        hub.manual_start(1, 0.4, "hold", None, "left", true)
-            .expect("左转应被接受");
-        assert_eq!(
-            hub.control.lock().unwrap().manual.cmd,
-            (0.0, 0.4),
-            "左转必须下发 +wz"
-        );
-        hub.manual_start(1, 0.4, "hold", None, "right", true)
-            .expect("右转应被接受");
-        assert_eq!(
-            hub.control.lock().unwrap().manual.cmd,
-            (0.0, -0.4),
-            "右转必须下发 -wz"
-        );
     }
 }

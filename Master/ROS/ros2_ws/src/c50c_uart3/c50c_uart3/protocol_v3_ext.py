@@ -232,13 +232,6 @@ class ExtTelemetryFrame:
         return bool(self.charging_state & 0x08)
 
     @property
-    def motion_revoked(self) -> bool:
-        """True while the auto-dock gate has latched a motion revocation.
-        回充门锁存运动撤销状态时为 true。
-        """
-        return bool(self.charging_state & 0x10)
-
-    @property
     def red_state(self) -> int:
         """Number of docking IR channels currently receiving signal (0..4).
         当前接收到有效红外对管信号的通道总数（0..4）。

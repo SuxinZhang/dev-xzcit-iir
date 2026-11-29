@@ -170,7 +170,7 @@ def test_ext_status_parser_extracts_interleaved_stream_safely():
         accel_x=0x7C01,  # Injects 0x7C inside 50-byte payload
     )
     ext_bytes = _build_ext_status_frame(
-        charging_state=0x17,  # charging + allow_recharge + dock_hw_present + motion_revoked
+        charging_state=0x07,  # charging + allow_recharge + dock_hw_present
         charging_current_ma=1450,
         ir_mask=0x3A,         # red_state=3, channels active
         safety_flags=0x11,    # sos_active + d50a_fault
@@ -194,7 +194,6 @@ def test_ext_status_parser_extracts_interleaved_stream_safely():
     assert ef.allow_recharge is True
     assert ef.dock_hw_present is True
     assert ef.nav_walk is False
-    assert ef.motion_revoked is True
     assert ef.charging_current_ma == 1450
     assert ef.red_state == 3
     assert ef.sos_active is True

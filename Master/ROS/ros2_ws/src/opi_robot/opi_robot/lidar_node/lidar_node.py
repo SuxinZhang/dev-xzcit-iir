@@ -100,8 +100,6 @@ class LidarNode(Node):
         self.declare_parameter('range_min', 0.02)
         self.declare_parameter('range_max', 12.0)
         self.declare_parameter('stale_point_age', DEFAULT_STALE_POINT_AGE)
-        self.declare_parameter('rear_mask_half_angle_deg', 0.0)
-        self.declare_parameter('rear_mask_max_range', 0.0)
         self.declare_parameter('frame_id', 'laser')
 
         gp = self.get_parameter
@@ -136,8 +134,6 @@ class LidarNode(Node):
             range_min=gp('range_min').value,
             range_max=gp('range_max').value,
             stale_point_age=float(gp('stale_point_age').value),
-            rear_mask_half_angle_deg=float(gp('rear_mask_half_angle_deg').value),
-            rear_mask_max_range=float(gp('rear_mask_max_range').value),
             # 状态机与测距过期判定一律走单调时钟：ROS 时钟可能是仿真时间，
             # 也会被 NTP 跳变影响，回跳时超时会永远不触发
             mono=self._mono,

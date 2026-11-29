@@ -1,5 +1,5 @@
-"""ROS 2 node that archives inspection captures from the shared camera.
-归档共享相机巡检抓拍的 ROS 2 节点。
+"""ROS 2 node that detects inspection targets (default: person) and archives captures.
+检测巡检目标（默认：人员）并归档抓拍的 ROS 2 节点。
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ from .result import build_result
 
 
 class InspectionVisionNode(Node):
-    """Archive captures from the shared camera stream.
-    归档共享相机流的抓拍。
+    """Run RKNN inference on the shared camera stream and archive captures.
+    在共享相机流上运行 RKNN 推理并归档抓拍。
     """
 
     def __init__(self, *, backend_factory=build_backend, archive_factory=CaptureArchive):
@@ -34,7 +34,7 @@ class InspectionVisionNode(Node):
 
         # Declare every configuration knob with a production-safe default.
         # 声明全部配置项并给出生产安全默认值。
-        self.declare_parameter('backend', 'passthrough')
+        self.declare_parameter('backend', 'auto')
         self.declare_parameter('model_file', '')
         self.declare_parameter('labels_file', '')
         self.declare_parameter('input_size', 640)
@@ -64,9 +64,7 @@ class InspectionVisionNode(Node):
             raw_allow_labels = os.environ.get('IIR_VISION_ALLOW_LABELS', 'person')
         self._allow_labels = parse_allow_labels(raw_allow_labels)
 
-        if backend_kind == 'passthrough':
-            labels, display_names = [], {}
-        elif labels_file:
+        if labels_file:
             labels, display_names = load_labels(labels_file)
         else:
             labels = list(DEFAULT_LABELS)
@@ -149,20 +147,15 @@ class InspectionVisionNode(Node):
         started = time.monotonic()
         try:
             image = decode_jpeg(frame['data'])
-            if self._backend.name == 'passthrough':
-                detections = []
-                original_bytes = frame['data']
-                annotated_bytes = None
-            else:
-                detections = filter_detections(
-                    self._backend.infer(image), self._allow_labels)
-                annotated = draw_detections(image, detections)
-                original_bytes = encode_jpeg(image, self._jpeg_quality)
-                annotated_bytes = encode_jpeg(annotated, self._jpeg_quality)
+            detections = filter_detections(
+                self._backend.infer(image), self._allow_labels)
+            annotated = draw_detections(image, detections)
+            original_bytes = encode_jpeg(image, self._jpeg_quality)
+            annotated_bytes = encode_jpeg(annotated, self._jpeg_quality)
         except Exception as exc:  # Report a failed capture without killing the node.
             # 上报抓拍失败但保持节点存活。
             self.get_logger().error(f'Inspection capture failed: {exc}')
-            return False, f'Capture failed: {exc} / 抓拍失败：{exc}', None
+            return False, f'Inference failed: {exc} / 推理失败：{exc}', None
 
         inference_ms = (time.monotonic() - started) * 1000.0
         capture_id = new_capture_id()

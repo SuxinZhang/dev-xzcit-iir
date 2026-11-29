@@ -57,8 +57,7 @@ class StraightDriveBridge:
                  tick_period_s: float = DEFAULT_TICK_PERIOD_S,
                  clock=time.monotonic,
                  firmware_protocol: str = DEFAULT_FIRMWARE_PROTOCOL,
-                 max_linear_mps: float | None = None,
-                 max_angular_rad_s: float | None = None) -> None:
+                 max_linear_mps: float | None = None) -> None:
         if tick_period_s <= 0:
             raise ValueError('周期必须为正')
         if tick_period_s > 0.1:
@@ -66,8 +65,7 @@ class StraightDriveBridge:
         self.firmware_protocol = firmware_protocol
         self.transport = OwnerSerialTransport(port, device)
         self.chain = StraightCommandChain(
-            _new_arbiter(firmware_protocol, max_linear_mps=max_linear_mps,
-                         max_angular_rad_s=max_angular_rad_s),
+            _new_arbiter(firmware_protocol, max_linear_mps=max_linear_mps),
             self.transport)
         self.input = RosStraightInput(self.chain, enabled=enabled, clock=clock,
                                       nonzero_gate=self._allow_nonzero)
@@ -273,22 +271,17 @@ def _find_session_receipt(transport):
 
 def _new_arbiter(firmware_protocol: str = DEFAULT_FIRMWARE_PROTOCOL,
                  *,
-                 max_linear_mps: float | None = None,
-                 max_angular_rad_s: float | None = None):
+                 max_linear_mps: float | None = None):
     from .arbiter import Arbiter
     if firmware_protocol == PROTOCOL_BASELINE:
         # 2026-11-14 用户确认：速度策略由网页挡位定义——空档 0 / 巡航挡
         # 0.4 / 运动挡 0.8。上限钉在**最高挡**：挡位之外的速度一律拒绝
         # （转向同样取挡位值，故角速度上限一致）。旧的 1.0/1.3 直行测试
         # 上限撤销——它会放行超过运动挡的速度。
-        # Keep the baseline gear ceiling unless an explicit value is supplied.
-        # 基线方言仍钉在挡位上限；仅在调用方显式给值时透传。
         baseline_limit = 0.8 if max_linear_mps is None else float(max_linear_mps)
-        baseline_angular = 0.8 if max_angular_rad_s is None else float(max_angular_rad_s)
         return Arbiter(firmware_protocol=firmware_protocol, max_linear_mps=baseline_limit,
-                       max_forward_mps=baseline_limit, max_angular_rad_s=baseline_angular)
-    return Arbiter(firmware_protocol=firmware_protocol, max_linear_mps=max_linear_mps,
-                   max_angular_rad_s=max_angular_rad_s)
+                       max_forward_mps=baseline_limit, max_angular_rad_s=0.8)
+    return Arbiter(firmware_protocol=firmware_protocol, max_linear_mps=max_linear_mps)
 
 
 __all__ = ['StraightDriveBridge', 'DEFAULT_FIRMWARE_PROTOCOL',

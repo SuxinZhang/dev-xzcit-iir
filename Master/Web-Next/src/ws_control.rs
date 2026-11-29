@@ -583,10 +583,10 @@ async fn handle_manual_start(
         .unwrap_or("forward");
     match hub.manual_start(state.conn, speed, mode, duration, direction, state.live) {
         Ok(()) => {
-            // ros 模式：手动接管成功即向 Nav2 下发 nav_cancel（防止松键后继续旧导航）
-            // 并 flush 最新 (vx,wz)（旧 manual_forward start 里 publish(*command) 立即发第一条）。
+            // ros 模式：手动接管成功即 flush 最新 (vx,wz)（旧 manual_forward
+            // start 里 publish(*command) 立即发第一条，manual_forward.py:141）。
             if crate::ros::enabled() {
-                crate::ros::on_manual_takeover();
+                crate::ros::flush_manual_cmd();
             }
             send_reply(
                 tx,

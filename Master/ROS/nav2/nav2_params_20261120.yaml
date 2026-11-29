@@ -97,8 +97,8 @@ bt_navigator:
     bt_loop_duration: 10
     default_server_timeout: 20
     wait_for_service_timeout: 1000
-    default_nav_to_pose_bt_xml: "/home/orangepi/nav2_20261120/bt_navigate_to_pose_no_spin_backup.xml"
-    default_nav_through_poses_bt_xml: "/home/orangepi/nav2_20261120/bt_navigate_through_poses_no_spin_backup.xml"
+    default_nav_to_pose_bt_xml: "/home/orangepi/nav2_20261120/bt_navigate_to_pose_with_backup.xml"
+    default_nav_through_poses_bt_xml: "/home/orangepi/nav2_20261120/bt_navigate_through_poses_with_backup.xml"
     # 与 Humble 自带列表一致；去掉 nav2_spin/back_up/drive_on_heading 的 action
     # 节点只是让"未使用"显式化，真正禁用靠 behavior_server 不加载插件（见下）。
     plugin_lib_names:
@@ -107,6 +107,11 @@ bt_navigator:
       - nav2_smooth_path_action_bt_node
       - nav2_follow_path_action_bt_node
       - nav2_wait_action_bt_node
+      - nav2_back_up_action_bt_node
+      - nav2_drive_on_heading_bt_node
+      - nav2_drive_on_heading_cancel_bt_node
+      - nav2_spin_action_bt_node
+      - nav2_spin_cancel_bt_node
       - nav2_assisted_teleop_action_bt_node
       - nav2_clear_costmap_service_bt_node
       - nav2_is_stuck_condition_bt_node
@@ -239,24 +244,19 @@ local_costmap:
         clear_on_max_reading: false
       vision_layer:
         plugin: "iir_navigation::VisionObstacleLayer"
-        # Keep disabled until calibrated camera intrinsics/ground homography and
-        # the real RKNN model are delivered; missing vision data must not block
-        # the verified LiDAR/ultrasonic costmap chain.
-        # 在相机内参/地面单应矩阵与真实 RKNN 模型交付前保持停用；
-        # 视觉数据缺失不得阻塞已验证的雷达/超声代价地图链路。
+        # Calibration and the RKNN model are not delivered yet; keep the plugin
+        # loaded but inactive so the verified LiDAR/ultrasonic chain is unchanged.
+        # 标定与 RKNN 模型尚未交付；插件先加载但停用，保持已验证的雷达/超声链路不变。
         enabled: False
         observation_sources: ground_obstacles
         ground_obstacles:
           topic: /vision/ground_obstacles
           data_type: "PointCloud2"
-          # Expire old visual observations without blocking other sensor layers.
-          # 视觉观测过期后清除，不阻塞其他传感器图层。
-          expected_update_rate: 0.0
-          observation_persistence: 0.5
+          expected_update_rate: 1.0
           min_obstacle_height: 0.0
           max_obstacle_height: 2.0
           obstacle_min_range: 0.5
-          obstacle_max_range: 1.8
+          obstacle_max_range: 3.0
           marking: True
           clearing: False
       inflation_layer:
@@ -338,17 +338,22 @@ behavior_server:
     # 在相应方向观测量纲/符号未验证前【不加载插件】= 动作服务器不可用，
     # 默认行为树里的 BackUp/Spin recovery 节点会直接失败，不会发任何速度。
     # 恢复手段暂时靠 BT 的 ClearEntireCostmap + Wait（不发速度）。
-    behavior_plugins: ["wait"]
-    # 二次闸门：Spin 插件读 max_rotational_vel（容器内 libnav2_spin_behavior.so 含该参数名+simulate_ahead_time），
-    # 置 0 → 原地旋转角速度为 0。BackUp 不插件化已是硬闸门；本轮不再写 min_linear_vel
-    # （libnav2_back_up_behavior.so 内无该参数名，按"不存在即不生效"处理，不拿未验证参数当闸门）。
-    max_rotational_vel: 0.0
+    behavior_plugins: ["spin", "backup", "drive_on_heading", "wait"]
+    max_rotational_vel: 0.55
+    min_rotational_vel: 0.35
+    rotational_acc_lim: 2.0
+    spin:
+      plugin: "nav2_behaviors/Spin"
+    backup:
+      plugin: "nav2_behaviors/BackUp"
+    drive_on_heading:
+      plugin: "nav2_behaviors/DriveOnHeading"
     wait:
       plugin: "nav2_behaviors/Wait"
     global_frame: odom
     robot_base_frame: base_link
     transform_tolerance: 0.1
-    simulate_ahead_time: 2.0
+    simulate_ahead_time: 1.5
 
 waypoint_follower:
   ros__parameters:
@@ -372,7 +377,7 @@ velocity_smoother:
     # 标准 navigation_launch.py:182-183 把发布名再 remap 成 cmd_vel，本区 nav2_navigation.launch.py:73-78
     # 只为 velocity_smoother 保留 ('cmd_vel','/cmd_vel_nav')、('cmd_vel_smoothed','/cmd_vel_smoothed')。
     max_velocity: [0.15, 0.0, 0.65]
-    min_velocity: [0.0, 0.0, -0.65]     # 线性下限 0 = 无倒车；角速度 0.65 rad/s 与 FollowPath/nav_relay 协同
+    min_velocity: [-0.15, 0.0, -0.65]     # 线性下限 0 = 无倒车；角速度 0.65 rad/s 与 FollowPath/nav_relay 协同
     # 不放大：relay 不做任何 >1 的缩放，线速度硬上界 0.15 m/s
     max_accel: [0.5, 0.0, 2.0]
     max_decel: [-0.5, 0.0, -2.0]

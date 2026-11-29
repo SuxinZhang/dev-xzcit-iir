@@ -413,25 +413,3 @@ class TestSnapshot:
         snap = runner.snapshot()
         assert snap['state'] == H.HEALTHY
         assert snap['frames_ok'] >= 11
-
-
-class TestRearSelfMask:
-    def test_masks_only_near_rear_sector_to_nan(self):
-        clock = Clock()
-        runner, _ = make_runner(
-            clock,
-            rear_mask_half_angle_deg=20.0,
-            rear_mask_max_range=0.35,
-        )
-        now = runner.now()
-        # 180 deg @ 0.26 m (antenna) & 195 deg @ 0.25 m (bracket) -> NaN
-        # 180 deg @ 0.50 m (real obstacle behind) -> kept
-        # 0 deg @ 0.25 m (front obstacle) -> kept
-        for idx, dist in ((180, 0.26), (195, 0.25), (170, 0.50), (0, 0.25)):
-            runner.ring[idx] = dist
-            runner.ring_time[idx] = now
-        scan = runner._build_scan(now)
-        assert math.isnan(scan['ranges'][180])
-        assert math.isnan(scan['ranges'][195])
-        assert scan['ranges'][170] == 0.50
-        assert scan['ranges'][0] == 0.25

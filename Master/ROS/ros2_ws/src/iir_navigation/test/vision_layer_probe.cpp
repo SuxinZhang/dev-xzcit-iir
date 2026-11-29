@@ -36,8 +36,8 @@ int main(int argc, char ** argv)
   const bool current = vision->isCurrent();
   costmap.reset();
   rclcpp::shutdown();
-  if (!current) {
-    std::cerr << "Vision timeout marked the costmap not current" << std::endl;
+  if (current) {
+    std::cerr << "Costmap remained current without vision data" << std::endl;
     return 1;
   }
   return 0;

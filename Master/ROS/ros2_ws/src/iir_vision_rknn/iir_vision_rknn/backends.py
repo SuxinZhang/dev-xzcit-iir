@@ -51,19 +51,6 @@ def load_labels(path: str) -> tuple[list[str], dict[str, str]]:
     return labels, display_names
 
 
-class PassthroughBackend:
-    """Keep capture-only mode independent of an inference model.
-    使纯抓拍模式不依赖推理模型。
-    """
-
-    name = 'passthrough'
-
-    def release(self) -> None:
-        """Release no resources for capture-only mode.
-        纯抓拍模式无需释放资源。
-        """
-
-
 class MockBackend:
     """Deterministic synthetic backend for end-to-end demos and offline tests.
     用于端到端演示与离线测试的确定性合成后端。
@@ -182,8 +169,6 @@ def build_backend(kind: str = 'auto', model_file: str = '', labels=None,
     resolved = (kind or 'auto').strip().lower()
     label_list = list(labels or DEFAULT_LABELS)
 
-    if resolved == 'passthrough':
-        return PassthroughBackend()
     if resolved == 'mock':
         return MockBackend(label_list)
     if resolved == 'rknn':
