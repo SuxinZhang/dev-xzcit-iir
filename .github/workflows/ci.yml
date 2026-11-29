@@ -112,11 +112,15 @@ jobs:
           set +u
           source "$GITHUB_WORKSPACE/Master/ROS/ros2_ws/install/setup.bash"
           set -u
+          # Run from the workspace root so colcon can discover packages and test results.
+          # 在 workspace 根目录运行，确保 colcon 能发现包与测试结果。
+          cd "$GITHUB_WORKSPACE/Master/ROS/ros2_ws"
           colcon test --packages-select \
             c50c_odom c50c_uart3 opi_robot iir_navigation iir_navigation_vision \
             iir_interfaces iir_vision_rknn iir_interaction \
             --event-handlers console_cohesion+ || true
           colcon test-result --verbose || true
+          cd "$GITHUB_WORKSPACE"
           python3 .github/scripts/compare_ros2_tests.py
 
   # 5) Gateway and deployment unit/integration tests.
