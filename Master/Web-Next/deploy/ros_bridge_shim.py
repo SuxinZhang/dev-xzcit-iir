@@ -68,7 +68,7 @@ from rclpy.qos import (
     ReliabilityPolicy,
 )
 
-from diagnostic_msgs.msg import DiagnosticArray
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from sensor_msgs.msg import CompressedImage, Imu, LaserScan
 from std_msgs.msg import Bool, String as RosString
@@ -102,6 +102,11 @@ try:  # AMCL 无运动刷新（发布 /initialpose 后触发粒子重算，web_d
     from std_srvs.srv import Empty as EmptySrv
 except ImportError:  # pragma: no cover
     EmptySrv = None
+
+try:  # 自动回充红外对接开关（/chassis/set_auto_dock）
+    from std_srvs.srv import SetBool as SetBoolSrv
+except ImportError:  # pragma: no cover
+    SetBoolSrv = None
 
 try:  # 定位校准后清代价地图（清掉 AMCL 漂移期墙体残影，web_debug.py:94-97）
     from nav2_msgs.srv import ClearEntireCostmap as ClearCostmapSrv
@@ -438,6 +443,8 @@ class BridgeShim(Node):
         self.create_subscription(CompressedImage, 'image_raw/compressed',
                                  self.on_image, sensor_qos())
         self.create_subscription(LaserScan, 'scan', self.on_scan, sensor_qos())
+        self.create_subscription(DiagnosticStatus, '/chassis/dock_status',
+                                 self.on_dock_status, status_qos())
         self.create_subscription(DiagnosticArray, 'diagnostics',
                                  self.on_diagnostics, status_qos())
         self.create_subscription(Imu, 'imu/data_raw', self.on_imu, sensor_qos())
@@ -526,6 +533,11 @@ class BridgeShim(Node):
                 self._nav_ok = True
             except Exception as exc:  # pragma: no cover
                 log('NavigateToPose 客户端建失败：%r' % (exc,))
+        self._auto_dock_cli = (
+            self.create_client(SetBoolSrv, '/chassis/set_auto_dock')
+            if SetBoolSrv is not None else None
+        )
+        self._dock_delay_timer = None
         # rid → 目标状态（发出去未接受 / 已接受未结束）
         self._nav_lock = threading.Lock()
         self._nav_goals = {}   # rid -> {'handle': handle|None, 'parked': bool,
@@ -693,6 +705,11 @@ class BridgeShim(Node):
             'y': round(float(t.transform.translation.y), 3),
             'th': round(th, 4),
         }})
+
+    def on_dock_status(self, msg) -> None:
+        values = [item.value for item in msg.values if item.key == 'charging']
+        if len(values) == 1 and values[0] in ('true', 'false'):
+            self.emit({'t': 'dock_charging', 'charging': values[0] == 'true'})
 
     def on_diagnostics(self, msg) -> None:
         """拆两帧：chassis（parse_chassis_status）+ lidar_diag
@@ -1141,6 +1158,9 @@ class BridgeShim(Node):
                 # numpy 全局扫描匹配重定位（旧栈真实现），结果经 cmd_ack
                 # 回执；一次性边沿命令，不重放。
                 self._relocalize_global(cmd)
+            elif kind == 'inspection_capture':
+                from opi_robot.web_node.inspection_capture import build_capture_hook
+                build_capture_hook(self)(cmd['index'], {})
             elif kind == 'patrol_status':
                 frame = cmd.get('frame')
                 with self._patrol_lock:
@@ -1179,6 +1199,58 @@ class BridgeShim(Node):
         self.emit({'t': 'cmd_ack', 'id': cmd_id, 'c': kind,
                    'ok': bool(ok), 'error': error})
 
+    def _set_auto_dock(self, enable: bool, reason: str) -> None:
+        if self._auto_dock_cli is None or SetBoolSrv is None:
+            log('自动回充服务不可用（缺 std_srvs.srv.SetBool）[%s]' % reason)
+            return
+        if not self._auto_dock_cli.service_is_ready():
+            log('自动回充服务 /chassis/set_auto_dock 未就绪（%s）' % reason)
+            return
+        req = SetBoolSrv.Request()
+        req.data = bool(enable)
+        try:
+            fut = self._auto_dock_cli.call_async(req)
+        except Exception as exc:
+            log('自动回充 set_auto_dock(%s) [%s] 调用异常：%r' % (enable, reason, exc))
+            return
+
+        def _done(f):
+            try:
+                resp = f.result()
+                log('自动回充 set_auto_dock(%s) [%s] -> success=%s msg=%s'
+                    % (enable, reason, getattr(resp, 'success', None),
+                       getattr(resp, 'message', '')))
+            except Exception as exc:
+                log('自动回充 set_auto_dock(%s) [%s] 回调异常：%r'
+                    % (enable, reason, exc))
+
+        fut.add_done_callback(_done)
+
+    def _cancel_dock_delay(self) -> None:
+        with self._nav_lock:
+            t = self._dock_delay_timer
+            self._dock_delay_timer = None
+        if t is not None:
+            t.cancel()
+
+    def _schedule_auto_dock(self, delay_s: float = 1.5,
+                            reason: str = 'dock_nav_succeeded') -> None:
+        self._cancel_dock_delay()
+
+        def _fire():
+            with self._nav_lock:
+                if self._dock_delay_timer is not t:
+                    return
+                self._dock_delay_timer = None
+            self._set_auto_dock(True, reason)
+
+        t = threading.Timer(delay_s, _fire)
+        t.daemon = True
+        with self._nav_lock:
+            self._dock_delay_timer = t
+        log('回场导航到达，%.1fs 后触发红外自动回充' % delay_s)
+        t.start()
+
     # ---- navigate_to_pose（nav_goal.py 的桥接版）----
     def _nav_dispatch(self, cmd: dict) -> None:
         rid = cmd.get('rid')
@@ -1196,6 +1268,30 @@ class BridgeShim(Node):
             return
         yaw = cmd.get('yaw')
         yaw = 0.0 if yaw is None else float(yaw)
+        is_dock = bool(cmd.get('dock')) or (x == 0.0 and y == 0.0)
+        self._cancel_dock_delay()
+        # 回场别名：前端「回场」按钮硬编码发 (0,0,0)——那是旧图（20261120）的
+        # 桩位；换图后 0 点落在走廊西墙边。此处透明替换为 dock_pose 文件里的
+        # 新图真桩位（若 web_next 已预先解析则直接沿用其坐标）。
+        if is_dock and x == 0.0 and y == 0.0:
+            dock_path = os.environ.get(
+                'DOCK_POSE_FILE',
+                '/home/orangepi/maps/c50c-field-20261129/dock_pose.txt')
+            try:
+                with open(dock_path, 'r', encoding='utf-8') as f:
+                    parts = [ln for ln in f.read().splitlines()
+                             if ln.strip() and not ln.strip().startswith('#')]
+                dx, dy, dyaw = (float(v) for v in parts[0].split())
+                x, y, yaw = dx, dy, dyaw
+                log('回场别名 (0,0) -> dock (%.3f, %.3f, %.3f)' % (x, y, yaw))
+            except FileNotFoundError:
+                log('回场别名生效但 %s 不存在，保持 (0,0)' % dock_path)
+            except Exception as exc:
+                log('回场位姿读取失败 %r，保持 (0,0)' % (exc,))
+        elif is_dock:
+            log('回场目标 dock (%.3f, %.3f, %.3f)' % (x, y, yaw))
+        else:
+            self._set_auto_dock(False, 'new_nav_goal')
         msg = PoseStamped()
         msg.header.frame_id = 'map'
         # stamp=零时间戳（nav_goal.py:134,157-159：rclpy.time.Time().to_msg()
@@ -1209,7 +1305,8 @@ class BridgeShim(Node):
         with self._nav_lock:
             self._nav_seq += 1
             self._nav_goals[rid] = {'handle': None, 'parked': False,
-                                    'canceled': False, 'active': False}
+                                    'canceled': False, 'active': False,
+                                    'is_dock': is_dock}
         if not self._nav_client.wait_for_server(timeout_sec=2.0):
             # 服务发现没就绪：按发送失败处理（nav_goal.py:140-143 语义）
             with self._nav_lock:
@@ -1312,13 +1409,17 @@ class BridgeShim(Node):
         if err_code:
             plan_error = 'error_code=%d(%s)' % (err_code, 'nav2')
         with self._nav_lock:
-            self._nav_goals.pop(rid, None)
+            entry = self._nav_goals.pop(rid, None)
         nav_status = ('succeeded' if code == 4
                       else 'cancelled' if code == 5 else 'failed')
         self.emit({'t': 'nav_result', 'rid': rid, 'status': nav_status,
                    'text': text, 'plan_error': plan_error})
+        if code == 4 and entry and entry.get('is_dock'):
+            self._schedule_auto_dock(3.0, 'dock_nav_succeeded')
 
     def _nav_cancel(self, rid) -> None:
+        self._cancel_dock_delay()
+        self._set_auto_dock(False, 'nav_cancel')
         if rid is None:
             return
         with self._nav_lock:

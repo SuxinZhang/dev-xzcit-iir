@@ -255,13 +255,13 @@ struct BatteryDisplayFilter {
     ema_v: Option<f64>,
     display_v: Option<f64>,
     display_pct: Option<i64>,
-    was_charging: bool,
+    was_charging: Option<bool>,
 }
 
 impl BatteryDisplayFilter {
     /// Update filter with a raw millivolt reading; discharge values only stay flat or decrease.
     /// 输入底盘原始毫伏值并更新平滑显示值；非充电状态下仅允许持平或下降，绝不反弹递增。
-    fn update(&mut self, voltage_mv: i64) {
+    fn update(&mut self, voltage_mv: i64, charging: Option<bool>) {
         if voltage_mv <= 0 {
             return;
         }
@@ -275,7 +275,8 @@ impl BatteryDisplayFilter {
         };
         self.ema_v = Some(filtered);
 
-        let charging = filtered > crate::state::BAT_CHARGING_V;
+        let entering_charge = charging == Some(true) && self.was_charging != Some(true);
+        if entering_charge { self.ema_v = Some(raw_v); }
         let cand_v = (filtered * 10.0).round() / 10.0;
         let cand_pct = crate::state::BatteryView::from_voltage(Some(cand_v))
             .percent
@@ -287,20 +288,13 @@ impl BatteryDisplayFilter {
                 self.display_pct = Some(cand_pct);
             }
             (Some(prev_v), Some(prev_pct)) => {
-                if charging {
-                    // While charging, allow voltage/percent to step up monotonically.
-                    // 充电阶段允许电压与电量百分比随充入稳定单调上行。
-                    let next_v = if !self.was_charging || cand_v >= prev_v + 0.08 {
-                        cand_v.max(prev_v)
-                    } else {
-                        prev_v
-                    };
-                    let next_pct = crate::state::BatteryView::from_voltage(Some(next_v))
-                        .percent
-                        .unwrap_or(cand_pct);
+                if charging != Some(false) {
+                    // Charging or unknown: show the filtered voltage in either direction.
+                    // 充电或状态未知时，显示滤波后的电压升降。
+                    let next_v = if entering_charge { (raw_v * 10.0).round() / 10.0 } else { cand_v };
                     self.display_v = Some(next_v);
-                    self.display_pct = Some(prev_pct.max(next_pct));
-                } else if self.was_charging {
+                    self.display_pct = crate::state::BatteryView::from_voltage(Some(next_v)).percent;
+                } else if self.was_charging == Some(true) {
                     // Unplugged charger: re-anchor discharge ratchet to current settled voltage.
                     // 拔下充电器退出充电态时，重新锚定当前静置电压作为新的放电下降基准。
                     self.display_v = Some(cand_v);
@@ -346,6 +340,8 @@ struct Raw {
     chassis: Option<ChassisRaw>,
     chassis_t: Option<u64>,
     bat_filter: BatteryDisplayFilter,
+    dock_charging: Option<bool>,
+    dock_charging_t: Option<u64>,
     lidar_diag: Option<LidarDiagRaw>,
     diag_t: Option<u64>,
     imu_hz: Option<f64>,
@@ -840,6 +836,7 @@ fn apply_frame(frame: &Value) -> bool {
         "map" => apply_map(frame),
         "pose" => apply_pose(frame),
         "chassis" => apply_chassis(frame),
+        "dock_charging" => apply_dock_charging(frame),
         "lidar_diag" => apply_lidar_diag(frame),
         "imu" => apply_imu(frame),
         "cmd" => apply_cmd(frame),
@@ -986,6 +983,28 @@ fn apply_pose(frame: &Value) -> bool {
     true
 }
 
+fn fresh_charging(raw: &Raw, now: u64) -> Option<bool> {
+    if freshness(raw.dock_charging_t, now, 2.0).0 == "fresh" { raw.dock_charging } else { None }
+}
+
+fn apply_dock_charging(frame: &Value) -> bool {
+    let now = safety::now_ms();
+    let mut raw = raw_slot().lock().expect("raw poisoned");
+    let previous = fresh_charging(&raw, now);
+    raw.dock_charging = frame.get("charging").and_then(Value::as_bool);
+    raw.dock_charging_t = raw.dock_charging.map(|_| now);
+    let charging = raw.dock_charging;
+    if charging != previous {
+        raw.bat_filter.was_charging = previous;
+        let voltage = if freshness(raw.chassis_t, now, CHASSIS_TIMEOUT_S).0 == "fresh" {
+            raw.chassis.as_ref().and_then(|c| c.voltage_mv)
+        } else { None };
+        if let Some(mv) = voltage { raw.bat_filter.update(mv, charging); }
+        else { raw.bat_filter.was_charging = previous; }
+    }
+    charging.is_some()
+}
+
 /// `{t:"chassis",...}` → Raw.chassis + 里程积分 + 底盘频率。
 fn apply_chassis(frame: &Value) -> bool {
     let now = safety::now_ms();
@@ -996,7 +1015,8 @@ fn apply_chassis(frame: &Value) -> bool {
         raw.mileage.update(vx, now);
     }
     if let Some(mv) = voltage_mv {
-        raw.bat_filter.update(mv);
+        let charging = fresh_charging(&raw, now);
+        raw.bat_filter.update(mv, charging);
     }
     let hz = raw.chassis_rate.tick(now);
     raw.chassis = Some(ChassisRaw {
@@ -1341,6 +1361,7 @@ fn on_nav_finished(rid: &str, status: &str, text: &str) -> (bool, bool) {
                     .map(|r| r.points.len())
                     .unwrap_or(0);
                 if n > 0 {
+                    queue_slot().push(json!({"c": "inspection_capture", "index": ctl.patrol.index}), false);
                     ctl.patrol.index += 1;
                     if ctl.patrol.index >= n {
                         ctl.patrol.index = 0;
@@ -1680,15 +1701,42 @@ pub fn on_motion_stop() {
     flush_manual_cmd();
 }
 
+fn resolve_dock_pose() -> Option<(f64, f64, f64)> {
+    let path = std::env::var("DOCK_POSE_FILE")
+        .unwrap_or_else(|_| "/home/orangepi/maps/c50c-field-20261129/dock_pose.txt".to_string());
+    let text = std::fs::read_to_string(path).ok()?;
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))?;
+    let mut it = line.split_whitespace();
+    let dx: f64 = it.next()?.parse().ok()?;
+    let dy: f64 = it.next()?.parse().ok()?;
+    let dyaw: f64 = it.next()?.parse().ok()?;
+    if dx.is_finite() && dy.is_finite() && dyaw.is_finite() {
+        Some((dx, dy, dyaw))
+    } else {
+        None
+    }
+}
+
 /// 手动单点导航（ros 模式 handle_nav_goal 分叉）：范围/间距校验 +
 /// 与巡逻共用单一在途目标槽（nav_goal.py:96-111 契约 risks#7）。
 /// 返回 (ok, nav 视图)。
-pub fn request_nav_goal(x: f64, y: f64, th: Option<f64>) -> (bool, Value) {
+pub fn request_nav_goal(mut x: f64, mut y: f64, mut th: Option<f64>) -> (bool, Value) {
     let hub = safety::global();
     let mut ctl = hub.control.lock().expect("control poisoned");
     if !x.is_finite() || !y.is_finite() || th.is_some_and(|t| !t.is_finite()) {
         ctl.nav.error = "目标坐标不是数字".to_string();
         return (false, nav_view_locked(&ctl));
+    }
+    let is_dock = x == 0.0 && y == 0.0;
+    if is_dock {
+        if let Some((dx, dy, dyaw)) = resolve_dock_pose() {
+            x = dx;
+            y = dy;
+            th = Some(dyaw);
+        }
     }
     if !(GOAL_MIN_X <= x && x <= GOAL_MAX_X && GOAL_MIN_Y <= y && y <= GOAL_MAX_Y) {
         ctl.nav.error = format!(
@@ -1730,7 +1778,7 @@ pub fn request_nav_goal(x: f64, y: f64, th: Option<f64>) -> (bool, Value) {
     let yaw = th.unwrap_or(0.0);
     queue_slot().push(
         json!({ "c": "nav_goal", "rid": rid, "x": round3(x), "y": round3(y),
-                "yaw": round4(yaw) }),
+                "yaw": round4(yaw), "dock": is_dock }),
         false,
     );
     drop(ctl);
@@ -2114,7 +2162,12 @@ fn assemble_status() {
     ) = {
         let raw = raw_slot().lock().expect("raw poisoned");
         let chassis_v = chassis_view_of(&raw, now);
-        let battery = raw.bat_filter.build_view(chassis_v.voltage_v);
+        let mut battery = raw.bat_filter.build_view(chassis_v.voltage_v);
+        match fresh_charging(&raw, now) {
+            Some(true) => { battery.charging = true; battery.text = "充电中"; }
+            Some(false) => { battery.charging = false; if battery.state == "ok" { battery.text = "放电"; } }
+            None => { battery.charging = false; battery.state = "unknown"; battery.text = "无数据"; }
+        }
         let (imu_state, imu_age) = freshness(raw.imu_t, now, IMU_TIMEOUT_S);
         let imu = ImuView {
             state: imu_state,
@@ -2373,6 +2426,32 @@ mod tests {
             }
         }
         f
+    }
+
+    #[test]
+    fn test_inspection_capture_excludes_failed_cancelled_and_single_goal() {
+        let _guard = guard();
+        init_all();
+        let hub = safety::global();
+        queue_slot().st.lock().unwrap().ring.clear();
+        for status in ["failed", "cancelled"] {
+            {
+                let mut ctl = hub.control.lock().unwrap();
+                ctl.patrol.status = "running";
+                ctl.patrol.sending_rid = Some(format!("patrol-{status}"));
+                ctl.patrol.pending_rid = None;
+                ctl.patrol.cancel_request = None;
+            }
+            assert!(apply_frame(&frame("nav_result", json!({"rid": format!("patrol-{status}"), "status": status}))));
+        }
+        {
+            let mut ctl = hub.control.lock().unwrap();
+            ctl.patrol.sending_rid = None;
+            ctl.patrol.pending_rid = None;
+            ctl.nav.rid = Some("single-goal".into());
+        }
+        assert!(apply_frame(&frame("nav_result", json!({"rid": "single-goal", "status": "succeeded"}))));
+        assert!(!queue_slot().st.lock().unwrap().ring.iter().any(|cmd| cmd.body["c"] == "inspection_capture"));
     }
 
     #[test]
@@ -2904,6 +2983,18 @@ mod tests {
             assert_eq!(ctl.patrol.index, 1);
             assert_eq!(ctl.patrol.laps, 0);
         }
+        {
+            let st = queue_slot().st.lock().unwrap();
+            let captures: Vec<_> = st.ring.iter().filter(|cmd| cmd.body["c"] == "inspection_capture").collect();
+            assert_eq!(captures.len(), 1);
+            assert_eq!(captures[0].body["index"], 0);
+            assert!(!captures[0].replayable);
+        }
+        assert!(!apply_frame(&frame("nav_result", json!({"rid": rid, "status": "succeeded"}))));
+        {
+            let st = queue_slot().st.lock().unwrap();
+            assert_eq!(st.ring.iter().filter(|cmd| cmd.body["c"] == "inspection_capture").count(), 1);
+        }
         // failed → 锁停
         nav_housekeeping_and_dispatch(); // 派发第二个航点
         let rid2 = {
@@ -2993,14 +3084,14 @@ mod tests {
     fn test_battery_display_filter_monotonic_discharge() {
         let mut f = BatteryDisplayFilter::default();
         // Start at 23.16 V -> 23.2 V (90% on [20.5, 23.5]).
-        f.update(23160);
+        f.update(23160, Some(false));
         let first = f.build_view(Some(23.16));
         assert_eq!(first.voltage_v, Some(23.2));
         assert_eq!(first.percent, Some(90));
 
         // 50 mV ripple in 23.12..23.18 V must not flip 23.2 <-> 23.1.
         for mv in [23130, 23170, 23120, 23180, 23135] {
-            f.update(mv);
+            f.update(mv, Some(false));
             let v = f.build_view(Some(mv as f64 / 1000.0));
             assert_eq!(v.voltage_v, Some(23.2));
             assert_eq!(v.percent, Some(90));
@@ -3008,14 +3099,14 @@ mod tests {
 
         // Sustained drop below prev_v - 0.08 steps down cleanly, and never climbs back up.
         for _ in 0..40 {
-            f.update(23050);
+            f.update(23050, Some(false));
         }
         let dropped = f.build_view(Some(23.05));
         assert!(dropped.voltage_v.unwrap() <= 23.1);
         let dropped_v = dropped.voltage_v.unwrap();
         let dropped_pct = dropped.percent.unwrap();
         for _ in 0..40 {
-            f.update(23190);
+            f.update(23190, Some(false));
         }
         let after_bump = f.build_view(Some(23.19));
         assert!(after_bump.voltage_v.unwrap() <= dropped_v);
