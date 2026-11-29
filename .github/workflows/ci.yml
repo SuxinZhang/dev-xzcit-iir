@@ -45,7 +45,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            gcc-arm-none-eabi binutils-arm-none-eabi cmake ninja-build
+            gcc-arm-none-eabi binutils-arm-none-eabi cmake ninja-build \
+            libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
       - name: Configure and build stm32-diff-release
         run: |
           cmake --preset stm32-diff-release
@@ -88,9 +89,16 @@ jobs:
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
             python3-colcon-common-extensions python3-pytest python3-numpy \
-            python3-opencv python3-yaml python3-aiohttp \
-            ros-humble-rosidl-default-generators ros-humble-nav2-costmap-2d \
-            ros-humble-sensor-msgs-py ros-humble-tf2-ros
+            python3-opencv python3-yaml python3-aiohttp python3-serial \
+            ros-humble-rosidl-default-generators \
+            ros-humble-nav2-core ros-humble-nav2-costmap-2d ros-humble-nav2-util \
+            ros-humble-nav2-regulated-pure-pursuit-controller \
+            ros-humble-pluginlib ros-humble-angles ros-humble-tf2 \
+            ros-humble-tf2-ros ros-humble-lifecycle-msgs \
+            ros-humble-ament-cmake-pytest \
+            ros-humble-diagnostic-msgs ros-humble-nav-msgs \
+            ros-humble-geometry-msgs ros-humble-std-srvs \
+            ros-humble-visualization-msgs ros-humble-sensor-msgs-py
       - name: Build, test and compare against baseline
         shell: bash
         run: |
@@ -173,10 +181,13 @@ jobs:
           cargo clippy --all-targets -- -W dead_code -W unused_imports -W unused_variables
       - name: Rust tests
         run: cargo test -- --test-threads=1
-      - name: Interaction browser tests
-        run: node --test web/test/interaction.test.cjs
-      - name: OTA browser tests
-        run: node --test web/test/ota.test.cjs
+      - name: Browser tests
+        # Run each browser test file in its own process to avoid shared-state interference.
+        # 逐文件单独运行浏览器测试，避免共享状态串扰。
+        run: |
+          for f in web/test/*.cjs; do
+            node --test "$f"
+          done
       - name: Syntax-check all web scripts
         run: |
           for file in web/js/*.js; do
