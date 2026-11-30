@@ -22,7 +22,7 @@ RECORDED_SHA256: dict[str, str] = {
         '64528bbb95812920246cd7ab79440ef54c399c6e4ea26f49860c1a30cfca8032'
     ),
     'App/protocol/protocol_v3.h': (
-        '6ad5cefa5427a61cabf397b5129d9264c1db2018e0087ea3cb5f5b16ea768026'
+        '475343bb918015479aede9fa00d3533ecf39c14a816676d17cba45986596dd88'
     ),
 }
 
