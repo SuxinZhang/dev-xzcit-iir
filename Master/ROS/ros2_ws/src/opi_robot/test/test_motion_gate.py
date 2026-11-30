@@ -136,7 +136,9 @@ def test_ir_target_clear_reports_same_generation():
 
 def test_ir_target_expiry_and_front_ultrasonic_remain_blocking():
     node = make_node(cruise=False)
-    feed(node, us=0.2)
+    # Use half of the configured stop distance; the threshold was field-tuned to 5 cm.
+    # 使用配置停机阈值的一半；现场已将该阈值收紧到 5 cm。
+    feed(node, us=node.us_stop_d * 0.5)
     node.latest_scan.ranges[180] = 3.0
     node.subscriptions['/dock/target'].callback(fake_ros.String(data=json.dumps(
         {'active': True, 'generation': 19, 'session': 123, 'vx': -0.1, 'wz': 0.2})))
@@ -344,7 +346,7 @@ def test_ultrasonic_long_gap_latches_until_rearmed():
 
 def test_ultrasonic_near_stop_remains_during_tolerated_gap():
     node = make_node()
-    feed(node, us=0.3)
+    feed(node, us=node.us_stop_d * 0.5)
     node.get_clock().advance(0.45)
     feed(node, us=None)
     node.decide()
@@ -359,8 +361,8 @@ def test_ultrasonic_near_reading_stops_after_tolerated_gap():
     feed(node, us=None)
     node.decide()
     assert safety(node)['allowed'] is True
-    node.on_ultrasonic(fake_ros.Range(range=0.3, min_range=0.02,
-                                      max_range=4.5))
+    node.on_ultrasonic(fake_ros.Range(range=node.us_stop_d * 0.5,
+                                      min_range=0.02, max_range=4.5))
     node.decide()
     assert safety(node)['reason'] == 'ultrasonic_stop'
 

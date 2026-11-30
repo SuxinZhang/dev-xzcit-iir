@@ -416,6 +416,9 @@ def test_bridge_shim_preserves_ota_timestamp_and_reports_nav_ready(monkeypatch):
 
     diag_msg = types.ModuleType('diagnostic_msgs.msg')
     diag_msg.DiagnosticArray = FakeMsg
+    # Placeholder for the status class imported by the bridge shim.
+    # 为 bridge shim 导入的状态类提供占位。
+    diag_msg.DiagnosticStatus = FakeMsg
     geom_msg = types.ModuleType('geometry_msgs.msg')
     geom_msg.PoseStamped = FakeMsg
     geom_msg.PoseWithCovarianceStamped = FakeMsg

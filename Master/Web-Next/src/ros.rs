@@ -276,7 +276,9 @@ impl BatteryDisplayFilter {
         self.ema_v = Some(filtered);
 
         let entering_charge = charging == Some(true) && self.was_charging != Some(true);
-        if entering_charge { self.ema_v = Some(raw_v); }
+        if entering_charge {
+            self.ema_v = Some(raw_v);
+        }
         let cand_v = (filtered * 10.0).round() / 10.0;
         let cand_pct = crate::state::BatteryView::from_voltage(Some(cand_v))
             .percent
@@ -291,9 +293,14 @@ impl BatteryDisplayFilter {
                 if charging != Some(false) {
                     // Charging or unknown: show the filtered voltage in either direction.
                     // 充电或状态未知时，显示滤波后的电压升降。
-                    let next_v = if entering_charge { (raw_v * 10.0).round() / 10.0 } else { cand_v };
+                    let next_v = if entering_charge {
+                        (raw_v * 10.0).round() / 10.0
+                    } else {
+                        cand_v
+                    };
                     self.display_v = Some(next_v);
-                    self.display_pct = crate::state::BatteryView::from_voltage(Some(next_v)).percent;
+                    self.display_pct =
+                        crate::state::BatteryView::from_voltage(Some(next_v)).percent;
                 } else if self.was_charging == Some(true) {
                     // Unplugged charger: re-anchor discharge ratchet to current settled voltage.
                     // 拔下充电器退出充电态时，重新锚定当前静置电压作为新的放电下降基准。
@@ -984,7 +991,11 @@ fn apply_pose(frame: &Value) -> bool {
 }
 
 fn fresh_charging(raw: &Raw, now: u64) -> Option<bool> {
-    if freshness(raw.dock_charging_t, now, 2.0).0 == "fresh" { raw.dock_charging } else { None }
+    if freshness(raw.dock_charging_t, now, 2.0).0 == "fresh" {
+        raw.dock_charging
+    } else {
+        None
+    }
 }
 
 fn apply_dock_charging(frame: &Value) -> bool {
@@ -998,9 +1009,14 @@ fn apply_dock_charging(frame: &Value) -> bool {
         raw.bat_filter.was_charging = previous;
         let voltage = if freshness(raw.chassis_t, now, CHASSIS_TIMEOUT_S).0 == "fresh" {
             raw.chassis.as_ref().and_then(|c| c.voltage_mv)
-        } else { None };
-        if let Some(mv) = voltage { raw.bat_filter.update(mv, charging); }
-        else { raw.bat_filter.was_charging = previous; }
+        } else {
+            None
+        };
+        if let Some(mv) = voltage {
+            raw.bat_filter.update(mv, charging);
+        } else {
+            raw.bat_filter.was_charging = previous;
+        }
     }
     charging.is_some()
 }
@@ -1361,7 +1377,10 @@ fn on_nav_finished(rid: &str, status: &str, text: &str) -> (bool, bool) {
                     .map(|r| r.points.len())
                     .unwrap_or(0);
                 if n > 0 {
-                    queue_slot().push(json!({"c": "inspection_capture", "index": ctl.patrol.index}), false);
+                    queue_slot().push(
+                        json!({"c": "inspection_capture", "index": ctl.patrol.index}),
+                        false,
+                    );
                     ctl.patrol.index += 1;
                     if ctl.patrol.index >= n {
                         ctl.patrol.index = 0;
@@ -2199,9 +2218,21 @@ fn assemble_status() {
         let chassis_v = chassis_view_of(&raw, now);
         let mut battery = raw.bat_filter.build_view(chassis_v.voltage_v);
         match fresh_charging(&raw, now) {
-            Some(true) => { battery.charging = true; battery.text = "充电中"; }
-            Some(false) => { battery.charging = false; if battery.state == "ok" { battery.text = "放电"; } }
-            None => { battery.charging = false; battery.state = "unknown"; battery.text = "无数据"; }
+            Some(true) => {
+                battery.charging = true;
+                battery.text = "充电中";
+            }
+            Some(false) => {
+                battery.charging = false;
+                if battery.state == "ok" {
+                    battery.text = "放电";
+                }
+            }
+            None => {
+                battery.charging = false;
+                battery.state = "unknown";
+                battery.text = "无数据";
+            }
         }
         let (imu_state, imu_age) = freshness(raw.imu_t, now, IMU_TIMEOUT_S);
         let imu = ImuView {
@@ -2477,7 +2508,10 @@ mod tests {
                 ctl.patrol.pending_rid = None;
                 ctl.patrol.cancel_request = None;
             }
-            assert!(apply_frame(&frame("nav_result", json!({"rid": format!("patrol-{status}"), "status": status}))));
+            assert!(apply_frame(&frame(
+                "nav_result",
+                json!({"rid": format!("patrol-{status}"), "status": status})
+            )));
         }
         {
             let mut ctl = hub.control.lock().unwrap();
@@ -2485,8 +2519,19 @@ mod tests {
             ctl.patrol.pending_rid = None;
             ctl.nav.rid = Some("single-goal".into());
         }
-        assert!(apply_frame(&frame("nav_result", json!({"rid": "single-goal", "status": "succeeded"}))));
-        assert!(!queue_slot().st.lock().unwrap().ring.iter().any(|cmd| cmd.body["c"] == "inspection_capture"));
+        assert!(apply_frame(&frame(
+            "nav_result",
+            json!({"rid": "single-goal", "status": "succeeded"})
+        )));
+        assert!(
+            !queue_slot()
+                .st
+                .lock()
+                .unwrap()
+                .ring
+                .iter()
+                .any(|cmd| cmd.body["c"] == "inspection_capture")
+        );
     }
 
     #[test]
@@ -3020,15 +3065,28 @@ mod tests {
         }
         {
             let st = queue_slot().st.lock().unwrap();
-            let captures: Vec<_> = st.ring.iter().filter(|cmd| cmd.body["c"] == "inspection_capture").collect();
+            let captures: Vec<_> = st
+                .ring
+                .iter()
+                .filter(|cmd| cmd.body["c"] == "inspection_capture")
+                .collect();
             assert_eq!(captures.len(), 1);
             assert_eq!(captures[0].body["index"], 0);
             assert!(!captures[0].replayable);
         }
-        assert!(!apply_frame(&frame("nav_result", json!({"rid": rid, "status": "succeeded"}))));
+        assert!(!apply_frame(&frame(
+            "nav_result",
+            json!({"rid": rid, "status": "succeeded"})
+        )));
         {
             let st = queue_slot().st.lock().unwrap();
-            assert_eq!(st.ring.iter().filter(|cmd| cmd.body["c"] == "inspection_capture").count(), 1);
+            assert_eq!(
+                st.ring
+                    .iter()
+                    .filter(|cmd| cmd.body["c"] == "inspection_capture")
+                    .count(),
+                1
+            );
         }
         // failed → 锁停
         nav_housekeeping_and_dispatch(); // 派发第二个航点
