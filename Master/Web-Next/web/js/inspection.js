@@ -1,6 +1,6 @@
 /* =====================================================================
- * C50C inspection.js - WP4 inspection centre: capture, person detection, history.
- * C50C inspection.js - WP4 巡检中心：抓拍、人员识别与历史回看。
+ * C50C inspection.js - WP4 inspection centre: capture and history.
+ * C50C inspection.js - WP4 巡检中心：抓拍与历史回看。
  * The module is independent from the chassis control loop; it only talks
  * to the standalone inspection gateway on port 8089.
  * 本模块独立于底盘控制链路，仅访问 8089 端口上的独立巡检业务网关。
@@ -33,10 +33,6 @@
 
   function wsBase() { return gatewayBase().replace(/^http/, 'ws'); }
 
-  function severityText(value) {
-    return { none: '正常', low: '低', medium: '中', high: '高' }[value] || value || '—';
-  }
-
   function fmtTime(value) {
     if (!value) return '—';
     var moment = new Date(value);
@@ -53,34 +49,12 @@
 
   function setText(id, text) { var el = $(id); if (el) el.textContent = text; }
 
-  function renderDefects(defects) {
-    var list = $('ins-defects');
-    if (!list) return;
-    if (!defects || !defects.length) {
-      list.innerHTML = '<li class="st">未检测到人员</li>';
-      setText('ins-count', '0 项');
-      return;
-    }
-    list.innerHTML = defects.map(function (item) {
-      var name = item.display_name || (item.label === 'person' ? '人员' : item.label) || '目标';
-      var confidence = typeof item.confidence === 'number'
-        ? (item.confidence * 100).toFixed(1) + '%' : '—';
-      var box = Array.isArray(item.bbox) && item.bbox.length === 4
-        ? ' [' + item.bbox.map(function (v) { return Math.round(Number(v) || 0); }).join(', ') + ']'
-        : '';
-      return '<li><b>' + esc(name) + '</b><span class="st mono">' + esc(box.trim())
-        + '</span><span class="mono">' + confidence
-        + '</span><span class="chip">' + esc(item.label || '') + '</span></li>';
-    }).join('');
-    setText('ins-count', defects.length + ' 项');
-  }
-
   function renderRecord(record) {
     if (!record || !record.capture_id) return;
     var image = $('ins-image');
     var empty = $('ins-empty');
     var meta = $('ins-meta');
-    var url = record.annotated_url || record.image_url;
+    var url = record.image_url;
     if (image && url) {
       image.src = gatewayBase() + url;
       image.hidden = false;
@@ -89,9 +63,8 @@
     if (meta) {
       meta.hidden = false;
       meta.textContent = fmtTime(record.created_at) + ' · '
-        + (record.inspection_point || '未指定点位') + ' · ' + severityText(record.severity);
+        + (record.inspection_point || '未指定点位');
     }
-    renderDefects(record.defects || []);
   }
 
   function renderHistory(items) {
@@ -105,9 +78,7 @@
     list.innerHTML = state.history.map(function (item) {
       return '<li data-id="' + esc(item.capture_id) + '">'
         + '<b class="mono">' + esc(fmtTime(item.created_at)) + '</b>'
-        + '<span>' + esc(item.inspection_point || '未指定点位') + '</span>'
-        + '<span class="st">' + (item.defect_count || 0) + ' 项 · '
-        + esc(severityText(item.severity)) + '</span></li>';
+        + '<span>' + esc(item.inspection_point || '未指定点位') + '</span></li>';
     }).join('');
   }
 

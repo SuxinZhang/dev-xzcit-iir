@@ -1,6 +1,6 @@
 /* =====================================================================
- * inspection.css - WP4 inspection centre layout and defect report styles.
- * inspection.css - WP4 巡检中心布局与缺陷研判样式。
+ * inspection.css - WP4 inspection centre layout.
+ * inspection.css - WP4 巡检中心布局。
  * ===================================================================== */
 
 .ins-grid {
@@ -54,28 +54,15 @@
   background: #0b1220;
 }
 
-.ins-defects,
 .ins-history {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.ins-defects li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 4px;
-  border-bottom: 1px solid var(--line);
-}
-
-.ins-defects li:last-child { border-bottom: 0; }
-.ins-defects b { flex: 1; }
-.ins-defects .chip { flex: none; }
-
 .ins-history li {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) minmax(100px, 1fr) auto;
+  grid-template-columns: minmax(150px, 1fr) minmax(100px, 1fr);
   gap: 12px;
   padding: 8px 6px;
   cursor: pointer;

@@ -1720,6 +1720,41 @@ pub fn on_motion_stop() {
     flush_manual_cmd();
 }
 
+/// 手动接管（ros 模式 handle_manual_start）：将 takeover_locked 已取消的在途
+/// nav/patrol 目标同步向 Nav2 下发 `nav_cancel`，避免松开 WASD 后底盘仲裁器
+/// 切回 `/nav_cmd_vel` 继续执行旧导航目标，随后立即 flush 当前手动速度。
+pub fn on_manual_takeover() {
+    let hub = safety::global();
+    let mut ctl = hub.control.lock().expect("control poisoned");
+    let mut rids_to_cancel: Vec<String> = Vec::new();
+    for opt in [
+        &ctl.nav.rid,
+        &ctl.patrol.sending_rid,
+        &ctl.patrol.pending_rid,
+    ] {
+        if let Some(r) = opt {
+            if !rids_to_cancel.contains(r) {
+                rids_to_cancel.push(r.clone());
+            }
+        }
+    }
+    for r in &rids_to_cancel {
+        queue_slot().push(json!({ "c": "nav_cancel", "rid": r }), false);
+        if ctl.patrol.sending_rid.as_deref() == Some(r.as_str())
+            || ctl.patrol.pending_rid.as_deref() == Some(r.as_str())
+        {
+            ctl.patrol.cancel_request = Some(r.clone());
+        }
+    }
+    if !rids_to_cancel.is_empty() {
+        ctl.nav.rid = None;
+        ctl.nav.goal = None;
+        ctl.nav.goal_t_ms = None;
+    }
+    drop(ctl);
+    flush_manual_cmd();
+}
+
 fn resolve_dock_pose() -> Option<(f64, f64, f64)> {
     let path = std::env::var("DOCK_POSE_FILE")
         .unwrap_or_else(|_| "/home/orangepi/maps/c50c-field-20261129/dock_pose.txt".to_string());
@@ -3382,6 +3417,49 @@ mod tests {
         ctl.patrol.pending_rid = None;
         ctl.locked = false;
         ctl.user_locked = false;
+    }
+
+    #[test]
+    fn test_on_manual_takeover_cancels_active_nav_goal() {
+        let _guard = guard();
+        init_all();
+        let hub = safety::global();
+        {
+            let mut ctl = hub.control.lock().unwrap();
+            ctl.nav.state = "canceled";
+            ctl.nav.rid = Some("nav-manual-takeover-1".to_string());
+            ctl.nav.goal = Some(safety::Goal {
+                x: 1.5,
+                y: 0.2,
+                yaw: None,
+            });
+            ctl.nav.goal_t_ms = Some(12345);
+        }
+        queue_slot().st.lock().unwrap().ring.clear();
+
+        on_manual_takeover();
+
+        {
+            let ctl = hub.control.lock().unwrap();
+            assert!(ctl.nav.rid.is_none());
+            assert!(ctl.nav.goal.is_none());
+            assert!(ctl.nav.goal_t_ms.is_none());
+        }
+        {
+            let st = queue_slot().st.lock().unwrap();
+            assert!(
+                st.ring.iter().any(|c| {
+                    c.body.get("c").and_then(Value::as_str) == Some("nav_cancel")
+                        && c.body.get("rid").and_then(Value::as_str)
+                            == Some("nav-manual-takeover-1")
+                }),
+                "手动接管必须向 Nav2 下发 nav_cancel 防止松键后继续旧导航"
+            );
+        }
+        let mut ctl = hub.control.lock().unwrap();
+        ctl.nav.state = "idle";
+        drop(ctl);
+        queue_slot().st.lock().unwrap().ring.clear();
     }
 
     #[test]

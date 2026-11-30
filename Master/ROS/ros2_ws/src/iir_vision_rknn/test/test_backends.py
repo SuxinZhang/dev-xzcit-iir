@@ -52,6 +52,15 @@ def test_auto_backend_without_model_falls_back_to_mock():
     assert backend.name == 'mock'
 
 
+def test_passthrough_backend_does_not_load_a_model():
+    """Create a capture-only backend without loading the configured model.
+    创建纯抓拍后端时不加载配置的模型。
+    """
+    backend = build_backend(kind='passthrough', model_file='/missing/model.rknn')
+    assert backend.name == 'passthrough'
+    backend.release()
+
+
 def test_unknown_backend_kind_is_rejected():
     """Reject unsupported backend names instead of guessing.
     拒绝不支持的 backend 名称而不是自行猜测。

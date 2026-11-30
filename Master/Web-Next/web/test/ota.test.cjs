@@ -102,13 +102,13 @@ test('standalone student page files are removed and unified console layout is en
   assert.match(html, /<button id="btn-estop" class="btn estop wide" type="button">停止<\/button>/);
   assert.doesNotMatch(html, /\/student/);
 
-  // Person detection copy replaces power-equipment defect copy.
-  // 文案统一为人员识别与巡检抓拍，不再包含电力设备缺陷字样。
-  assert.match(html, /人员识别/);
-  assert.doesNotMatch(html, /电力缺陷|缺陷研判|缺陷模型/);
+  // Inspection captures present the scene without person detection claims.
+  // 巡检抓拍展示现场画面，不显示人员识别文案。
+  assert.match(html, /巡检抓拍/);
+  assert.doesNotMatch(html, /人员识别|电力缺陷|缺陷研判|缺陷模型/);
 
   const insJs = fs.readFileSync(INSPECTION_JS, 'utf8');
-  assert.match(insJs, /未检测到人员/);
+  assert.doesNotMatch(insJs, /人员识别|未检测到人员/);
   assert.match(insJs, /Authorization/);
 
   const appJs = fs.readFileSync(APP_JS, 'utf8');

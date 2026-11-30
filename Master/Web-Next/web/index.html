@@ -310,9 +310,8 @@ try {
             </div>
           </div><!-- /ctl-pane-map -->
 
-          <!-- ============ 巡检子栏（WP4 人员识别与巡检抓拍） ============ -->
+          <!-- Inspection capture panel. 巡检抓拍子栏。 -->
           <div class="ctl-pane" id="ctl-pane-inspection" role="tabpanel" aria-labelledby="ctl-tab-inspection" hidden>
-            <div class="ins-grid">
               <article class="card" data-card>
                 <div class="ins-head">
                   <h3>最新巡检抓拍 <span class="st" id="ins-status">等待抓拍</span></h3>
@@ -323,16 +322,11 @@ try {
                   <button id="ins-capture-btn" class="btn primary" type="button">立即抓拍</button>
                 </div>
                 <div class="ins-image-wrap" id="ins-empty">
-                  <p>暂无巡检抓拍。点击「立即抓拍」触发 RKNN 人员识别。</p>
+                  <p>暂无巡检抓拍。点击「立即抓拍」保存当前画面。</p>
                 </div>
-                <img id="ins-image" class="ins-image" alt="巡检抓拍标注图" hidden>
+                <img id="ins-image" class="ins-image" alt="巡检现场画面" hidden>
                 <p class="map-note" id="ins-meta" hidden></p>
               </article>
-              <article class="card" data-card>
-                <h3>人员识别 <span class="st" id="ins-count">0 项</span></h3>
-                <ul class="ins-defects" id="ins-defects"><li class="st">暂无数据</li></ul>
-              </article>
-            </div>
             <article class="card" data-card>
               <div class="ins-head">
                 <h3>巡检历史</h3>
