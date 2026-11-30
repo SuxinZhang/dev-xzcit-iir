@@ -3,7 +3,7 @@
 - **状态**：待批准。批准前不改任何代码、不部署、不建分支、不动车。
 - **依据**：`/mnt/data/snow-data/下载/wp4.md`（WP4 指导交接任务书，2026-11-29）§3 Step 0、§4 阶段一。
 - **工作区**：`/home/snow/.codex/worktrees/wp4-live-acceptance/inspection-robot`（detached HEAD `e00a435`，未提交改动 24 文件 + 6 未跟踪）。
-- **前序报告**：`docs/WP4_LIVE_ACCEPTANCE_20261128.md`（§9：用户已取消人员识别与模型重转，目标为纯抓拍）。
+- **前序报告**：`docs/WP4/WP4_LIVE_ACCEPTANCE_20261128.md`（§9：用户已取消人员识别与模型重转，目标为纯抓拍）。
 
 ---
 
