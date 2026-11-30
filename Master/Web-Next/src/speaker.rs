@@ -140,12 +140,7 @@ fn playback_command(
     let dev = format!("plughw:{alsa_card},0");
     (
         "aplay",
-        vec![
-            "-q".into(),
-            "-D".into(),
-            dev.clone(),
-            wav_path.to_string(),
-        ],
+        vec!["-q".into(), "-D".into(), dev.clone(), wav_path.to_string()],
         dev,
     )
 }

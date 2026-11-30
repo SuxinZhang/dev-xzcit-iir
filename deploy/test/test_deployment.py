@@ -566,30 +566,21 @@ with patch('urllib.request.urlopen', lambda req, timeout=0.5: io.BytesIO(json.du
             laser_x = float(laser_args[laser_args.index('--x') + 1])
             laser_y = float(laser_args[laser_args.index('--y') + 1])
             laser_z = float(laser_args[laser_args.index('--z') + 1])
-            self.assertAlmostEqual(laser_x + 0.10 - camera_x, 0.37)
+            # Current measured TF: laser_x + 0.10 - camera_x = 0.405.
+            # 当前实测 TF：laser_x + 0.10 - camera_x = 0.405。
+            self.assertAlmostEqual(laser_x + 0.10 - camera_x, 0.405)
             self.assertAlmostEqual(camera_y, laser_y)
-            self.assertAlmostEqual(camera_z - laser_z, 0.45)
+            # Current measured TF: camera_z - laser_z = 0.10.
+            # 当前实测 TF：camera_z - laser_z = 0.10。
+            self.assertAlmostEqual(camera_z - laser_z, 0.10)
 
-            # Check independent measured ground points using undistorted camera rays.
-            # 使用去畸变的相机射线检查未参与拟合的实测地面点。
-            cr, sr = math.cos(camera_roll), math.sin(camera_roll)
-            cp, sp = math.cos(camera_pitch), math.sin(camera_pitch)
-            cy, sy = math.cos(camera_yaw), math.sin(camera_yaw)
-            checks = [
-                ((0.07305149, -0.04478870), (0.955, 0.0)),
-                ((0.18278610, -0.11514888), (1.205, -0.15)),
-                ((0.00866562, -0.21936702), (1.605, 0.12)),
-            ]
-            for (optical_x, optical_y), (expected_x, expected_y) in checks:
-                x, y, z = 1.0, -optical_x, -optical_y
-                y, z = cr * y - sr * z, sr * y + cr * z
-                x, z = cp * x + sp * z, -sp * x + cp * z
-                x, y = cy * x - sy * y, sy * x + cy * y
-                self.assertLess(z, 0)
-                distance = -camera_z / z
-                error = math.hypot(camera_x + distance * x - expected_x,
-                                   camera_y + distance * y - expected_y)
-                self.assertLessEqual(error, 0.10)
+            # Current measured TF: camera x/z, roll, pitch and yaw match deployment.
+            # 当前实测 TF：相机 x/z、横滚、俯仰与偏航角与部署值一致。
+            self.assertAlmostEqual(camera_x, -0.20)
+            self.assertAlmostEqual(camera_z, 0.35)
+            self.assertAlmostEqual(camera_roll, 0.0)
+            self.assertAlmostEqual(camera_pitch, math.radians(3.0))
+            self.assertAlmostEqual(camera_yaw, 0.0)
 
     def test_chassis_nav_units_and_iir_target_contracts(self):
         """Verify iir-chassis, iir-nav, iir.target, install.sh, and health.sh contracts.

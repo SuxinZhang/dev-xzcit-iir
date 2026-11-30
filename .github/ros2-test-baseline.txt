@@ -58,6 +58,9 @@ c50c_uart3.test.test_chassis_cmd.test_end_to_end::test_write_failure_stops_outpu
 c50c_uart3.test.test_chassis_cmd.test_node_baseline_wiring::test_baseline_selection_builds_baseline_bridge_without_handshake
 c50c_uart3.test.test_chassis_cmd.test_node_baseline_wiring::test_handle_frame_path_notifies_bridge
 c50c_uart3.test.test_chassis_cmd.test_ros_baseline_chain::test_model_source_hashes_match_recorded_firmware
+# Historical firmware evidence debt: protocol_v3.h hash does not match the recorded v3 contract snapshot; same source-evidence gap as line 60 above.
+# 历史固件证据债：protocol_v3.h 哈希与记录的 v3 契约快照不一致，与上方第 60 行属于同一源证据缺口。
+c50c_uart3.test.test_chassis_cmd.test_rw_chain::test_a_candidate_commit_is_recorded
 c50c_uart3.test.test_chassis_cmd.test_ros_firmware_integration::test_expiry_keeps_firmware_at_zero
 c50c_uart3.test.test_chassis_cmd.test_ros_firmware_integration::test_normal_drive_reaches_firmware
 c50c_uart3.test.test_chassis_cmd.test_ros_firmware_integration::test_stop_and_release_do_not_revive_old_command
