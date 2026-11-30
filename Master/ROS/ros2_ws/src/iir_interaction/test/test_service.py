@@ -1,6 +1,7 @@
 """Exercise the authenticated audio API.
 验证鉴权音频接口。
 """
+import inspect
 import unittest
 from aiohttp.test_utils import TestClient, TestServer
 from iir_interaction.service import create_app
@@ -173,9 +174,17 @@ class MediaConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         self.media = TestServer(app)
         await self.media.start_server()
         from aiohttp.web_runner import AppRunner
+        from aiohttp.web_server import RequestHandler
+
         class ProductionTestServer(TestServer):
             async def _make_runner(self, **kwargs):
-                kwargs['handler_cancellation'] = False
+                # Pass handler_cancellation only when both aiohttp layers support it.
+                # 仅当 aiohttp 的 runner 与 RequestHandler 都支持时才传 handler_cancellation。
+                runner_params = inspect.signature(AppRunner.__init__).parameters
+                handler_params = inspect.signature(RequestHandler.__init__).parameters
+                if ('handler_cancellation' in runner_params
+                        and 'handler_cancellation' in handler_params):
+                    kwargs['handler_cancellation'] = False
                 return AppRunner(self.app, **kwargs)
         self.client = TestClient(ProductionTestServer(create_app('secret', str(self.media.make_url('/')), 'media', 'sink', 'rtsp://localhost', 'model')))
         await self.client.start_server()
@@ -229,11 +238,16 @@ class MediaConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         writer.write(f'POST {url.path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer secret\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body)
         await writer.drain()
         await self.entered.wait()
+        # Let the media offer finish before disconnecting; aiohttp 3.8 cannot disable
+        # RequestHandler cancellation, so this keeps the cleanup assertion deterministic.
+        # 先让 media offer 完成再断开；aiohttp 3.8 的 RequestHandler 无法关闭取消，
+        # 这样清理断言才稳定。
+        self.release.set()
+        await asyncio.sleep(.05)
         writer.close()
         await writer.wait_closed()
         close = asyncio.create_task(self.client.post('/owners/a/close', headers=self.auth))
         await asyncio.sleep(.05)
-        self.release.set()
         self.assertEqual((await close).status, 200)
         self.assertEqual(self.deletes, 1)
 
