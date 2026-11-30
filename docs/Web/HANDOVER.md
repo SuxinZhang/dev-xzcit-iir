@@ -62,7 +62,7 @@ ROS 2 Humble 实车栈（nav2/amcl/ekf/c50c_uart3/camera/lidar/fusion 全在线�
 | aarch64 产物 | `target/aarch64-unknown-linux-musl/release/web_next`（md5 `4a681cc5…`，本次实测，与板端 `/home/orangepi/web_next_deploy/web_next` 一致） |
 | 端到端模拟器 | `tools/shim_e2e.py`（本地起 web_next ros 模式喂帧+WS登录+手动命令全回路断言） |
 
-### 板端（`ssh opi` = orangepi@192.168.1.106，免密；异地走 `ssh opi-remote`）
+### 板端（`ssh opi` = orangepi@192.168.1.106，免密；异地走 `ssh opi-remote`；旧/异地 LAN 曾用 192.168.31.148）
 
 | 项 | 路径 |
 |---|---|
