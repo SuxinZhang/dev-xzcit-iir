@@ -10,43 +10,89 @@ DEPLOY = Path(__file__).resolve().parents[1]
 
 
 class DeploymentTest(unittest.TestCase):
-    def test_mediamtx_audio_only_has_no_camera_path(self):
+    def test_mediamtx_publish_mode_exposes_camera_path(self):
+        """Empty upstream means publish mode: the camera path waits for the bridge.
+        空上游即发布模式：camera 路径等待内置桥推流。
+        """
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / 'media.json'
             env = os.environ | {'IIR_MEDIA_AUTH_SECRET': 'test-token',
                                 'IIR_CAMERA_UPSTREAM': '',
                                 'IIR_MEDIAMTX_CONFIG': str(target)}
             subprocess.run(['python3', str(DEPLOY / 'mediamtx/render.py')], env=env, check=True)
-            self.assertEqual(set(json.loads(target.read_text())['paths']),
-                             {'robot_mic', 'platform_voice'})
+            config = json.loads(target.read_text())
+            self.assertEqual(set(config['paths']),
+                             {'robot_mic', 'platform_voice', 'camera'})
+            self.assertEqual(config['paths']['camera'], {})
+            # The bridge publishes anonymously over loopback (no secret in a
+            # process command line); the any user carries the publish right.
+            # 桥经环回匿名发布（密钥不进进程命令行）；发布权由 any 用户承载。
+            any_user = config['authInternalUsers'][1]
+            self.assertIn({'action': 'publish', 'path': 'camera'}, any_user['permissions'])
+            # The authenticated daemon still reads the camera for browser WHEP.
+            # 鉴权守护仍需读 camera 以供浏览器 WHEP 拉流。
+            interaction = config['authInternalUsers'][0]
+            self.assertIn({'action': 'read', 'path': 'camera'}, interaction['permissions'])
 
-    def test_aec_load_failure_leaves_no_state_file(self):
+    def test_camera_bridge_feeds_mediamtx_without_touching_capture_device(self):
+        """The bridge must publish from the ROS topic only, never open /dev/video*.
+        桥必须只从 ROS 话题取帧推流，绝不打开 /dev/video*。
+        """
+        bridge = (DEPLOY / 'camera_rtsp_bridge.py').read_text(encoding='utf-8')
+        unit = (DEPLOY / 'systemd/iir-camera-bridge.service').read_text(encoding='utf-8')
+        # Single camera source: frames come from the unified pipeline topic.
+        # 唯一相机来源：帧来自统一管道话题。
+        self.assertIn("TOPIC = '/image_raw/compressed'", bridge)
+        self.assertNotIn('/dev/video', bridge)
+        self.assertNotIn('cv2', bridge)
+        self.assertNotIn('v4l2', bridge)
+        # The push target is the loopback MediaMTX camera path.
+        # 推流目标是环回 MediaMTX camera 路径。
+        self.assertIn("RTSP_URL = 'rtsp://127.0.0.1:8554/camera'", bridge)
+        self.assertIn("'libx264'", bridge)
+        self.assertIn("'-tune', 'zerolatency'", bridge)
+        # Publish mode must not start while a pull-mode upstream owns the path.
+        # 拉流上游占用该路径时，发布模式不得启动。
+        self.assertIn('IIR_CAMERA_UPSTREAM', unit)
+        self.assertIn('Requires=iir-mediamtx.service', unit)
+
+    def test_aec_start_loads_no_pulseaudio_module(self):
+        # Regression guard: neither the software canceler nor the remap layer may
+        # come back. Start only verifies the configured devices and makes playback
+        # audible; any other pactl call is recorded and fails the test.
+        # 回归保护：软件消回声与 remap 层都不能再回来。start 只检查配置的设备并让播放可出声，
+        # 任何其它 pactl 调用都会被记录并让测试失败。
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / 'pactl'
-            fake.write_text('#!/usr/bin/env python3\nimport sys\n'
-                            'args=sys.argv[1:]\n'
-                            'if args == ["list", "short", "sources"]: print("1 mic")\n'
-                            'elif args == ["list", "short", "sinks"]: print("2 speaker")\n'
-                            'elif args[0] == "load-module": sys.exit(1)\n'
-                            'else: sys.exit(2)\n')
+            fake.write_text('#!/usr/bin/env python3\n'
+                            'import sys\n'
+                            'args = sys.argv[1:]\n'
+                            'if args == ["list", "short", "sources"]:\n'
+                            '    print("1 mic")\n'
+                            'elif args == ["list", "short", "sinks"]:\n'
+                            '    print("2 speaker")\n'
+                            'elif args[0] in ("set-sink-mute", "set-sink-port"):\n'
+                            '    pass\n'
+                            'else:\n'
+                            '    print("called", *args, file=sys.stderr)\n'
+                            '    sys.exit(2)\n')
             fake.chmod(0o755)
             state = Path(directory) / 'aec-state'
-            env = os.environ | {'PATH': directory + ':' + os.environ['PATH'],
-                                'IIR_AEC_SOURCE_MASTER': 'mic',
-                                'IIR_AEC_SINK_MASTER': 'speaker',
-                                'PULSE_SERVER': 'unix:/run/user/1000/pulse/native',
-                                'IIR_AEC_STATE': str(state)}
+            env = self._aec_env(state, fake)
             result = subprocess.run([str(DEPLOY / 'aec.sh'), 'start'], env=env, capture_output=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertFalse(state.exists())
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stderr, b'')
 
     def _aec_env(self, state, pactl, systemctl=None):
+        # No state file: with the hardware canceler there is no module or virtual
+        # source to remember, so `state` is unused and kept only for call shape.
+        # 没有状态文件：硬件消回声不涉及模块或虚拟源，state 只为保持调用形式而保留。
         env = os.environ | {'IIR_PACTL': str(pactl),
-                            'IIR_AEC_SOURCE_MASTER': 'mic',
-                            'IIR_AEC_SINK_MASTER': 'speaker',
+                            'IIR_ASR_SOURCE': 'mic',
+                            'IIR_AUDIO_SINK': 'speaker',
+                            'IIR_AUDIO_PORT': 'analog-output-headphones',
                             'IIR_AEC_CHECK_SECONDS': '0',
-                            'PULSE_SERVER': 'unix:/run/user/1000/pulse/native',
-                            'IIR_AEC_STATE': str(state)}
+                            'PULSE_SERVER': 'unix:/run/user/1000/pulse/native'}
         if systemctl is not None:
             env['IIR_SYSTEMCTL'] = str(systemctl)
         return env
@@ -59,7 +105,10 @@ class DeploymentTest(unittest.TestCase):
         fake.chmod(0o755)
         return fake
 
-    def test_aec_start_loads_module_when_none_is_loaded(self):
+    def test_aec_start_unmutes_the_speaker_on_the_wired_port(self):
+        # The board's speaker hangs off the codec headphone output and PulseAudio
+        # persists a muted sink across restarts, so start has to restore both.
+        # 板端喇叭挂在编解码器耳机口，且 PulseAudio 会保留静音状态，start 必须显式恢复。
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / 'pactl'
             fake.write_text('#!/usr/bin/env python3\n'
@@ -69,35 +118,76 @@ class DeploymentTest(unittest.TestCase):
                             '    print("1 mic")\n'
                             'elif args == ["list", "short", "sinks"]:\n'
                             '    print("2 speaker")\n'
-                            'elif args == ["list", "short", "modules"]:\n'
-                            '    pass\n'
-                            'elif args[0] == "load-module":\n'
-                            '    print(21)\n'
+                            'elif args[0] in ("set-sink-mute", "set-sink-port"):\n'
+                            '    print("call", *args, file=sys.stderr)\n'
                             'else:\n'
                             '    sys.exit(2)\n')
             fake.chmod(0o755)
             state = Path(directory) / 'aec-state'
-            # A stale id from before the module was unloaded must not be trusted.
-            state.write_text('12\n')
             env = self._aec_env(state, fake)
             result = subprocess.run([str(DEPLOY / 'aec.sh'), 'start'], env=env,
                                     capture_output=True)
             self.assertEqual(result.returncode, 0)
-            self.assertEqual(state.read_text(), '21\n')
+            self.assertIn(b'call set-sink-mute speaker 0', result.stderr)
+            self.assertIn(b'call set-sink-port speaker analog-output-headphones',
+                          result.stderr)
 
-    def test_aec_start_reuses_live_module(self):
+    def test_aec_script_never_loads_a_software_echo_canceler(self):
+        # Echo cancellation is done by the FY-SP702 microphone module (ACE+/- is
+        # wired to the speaker amplifier). Stacking PulseAudio's software canceler
+        # measured 0 dB of suppression and added ~10 dB of AGC makeup gain, which
+        # made the far end hear its own voice louder.
+        # 回声消除由 FY-SP702 麦克风模块完成（ACE± 已接喇叭功放）。叠加 PulseAudio
+        # 软件回声消除实测 0 dB 抑制，还多出约 10 dB AGC 提升，让对端更清楚地听见自己。
+        text = (DEPLOY / 'aec.sh').read_text(encoding='utf-8')
+        self.assertNotIn('module-echo-cancel', text)
+        # A remap layer in front of the raw USB source produced digital zeros on
+        # this board, so recorders read the hardware-cancelled source directly.
+        # 板端实测在原始 USB 源前套 remap 层只会输出全零，因此录制端直接读硬件消回声源。
+        self.assertNotIn('module-remap-source', text)
+        self.assertIn('set-sink-mute', text)
+
+    def test_aec_start_fails_when_the_sink_is_missing(self):
+        # The microphone module cancels echo in hardware, but if the configured
+        # sink is not present the stack is misconfigured: fail instead of playing
+        # into a device that does not exist.
+        # 消回声在麦克风模块内部完成；若配置的播放端不存在说明部署有误，应直接失败，
+        # 而不是往一个不存在的设备播放。
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / 'pactl'
             fake.write_text('#!/usr/bin/env python3\n'
                             'import sys\n'
                             'args = sys.argv[1:]\n'
                             'if args == ["list", "short", "sources"]:\n'
-                            '    print("1 mic\\n2 iir_aec_source")\n'
+                            '    print("1 mic")\n'
+                            'elif args == ["list", "short", "sinks"]:\n'
+                            '    print("9 other")\n'
+                            'else:\n'
+                            '    sys.exit(2)\n')
+            fake.chmod(0o755)
+            state = Path(directory) / 'aec-state'
+            env = self._aec_env(state, fake)
+            result = subprocess.run([str(DEPLOY / 'aec.sh'), 'start'], env=env,
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(state.exists())
+
+    def test_aec_start_fails_when_the_wired_port_is_not_available(self):
+        # The audible path is the codec headphone output; if the port cannot be
+        # selected, playing anywhere else is silent, so start must fail.
+        # 可出声通路是编解码器耳机口；端口选不上时其它通路都是静音，因此 start 必须失败。
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory) / 'pactl'
+            fake.write_text('#!/usr/bin/env python3\n'
+                            'import sys\n'
+                            'args = sys.argv[1:]\n'
+                            'if args == ["list", "short", "sources"]:\n'
+                            '    print("1 mic")\n'
                             'elif args == ["list", "short", "sinks"]:\n'
                             '    print("2 speaker")\n'
-                            'elif args == ["list", "short", "modules"]:\n'
-                            '    print("12 module-echo-cancel source_name=iir_aec_source")\n'
-                            'elif args[0] == "load-module":\n'
+                            'elif args[0] == "set-sink-mute":\n'
+                            '    pass\n'
+                            'elif args[0] == "set-sink-port":\n'
                             '    sys.exit(1)\n'
                             'else:\n'
                             '    sys.exit(2)\n')
@@ -106,68 +196,44 @@ class DeploymentTest(unittest.TestCase):
             env = self._aec_env(state, fake)
             result = subprocess.run([str(DEPLOY / 'aec.sh'), 'start'], env=env,
                                     capture_output=True)
-            self.assertEqual(result.returncode, 0)
-            self.assertEqual(state.read_text(), '12\n')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(state.exists())
 
-    def test_aec_start_replaces_module_without_its_source(self):
+    def test_aec_stop_needs_no_pulseaudio_at_all(self):
+        # Stop only tears down what start created; with the hardware canceler there
+        # is nothing to unload, so it must not touch PulseAudio.
+        # stop 只撤销 start 建立的东西；硬件消回声没有可卸载的模块，因此不应触碰 PulseAudio。
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / 'pactl'
             fake.write_text('#!/usr/bin/env python3\n'
                             'import sys\n'
-                            'args = sys.argv[1:]\n'
-                            'if args == ["list", "short", "sources"]:\n'
-                            '    print("1 mic")\n'
-                            'elif args == ["list", "short", "sinks"]:\n'
-                            '    print("2 speaker")\n'
-                            'elif args == ["list", "short", "modules"]:\n'
-                            '    print("12 module-echo-cancel source_name=iir_aec_source")\n'
-                            'elif args[0] == "unload-module":\n'
-                            '    sys.exit(0)\n'
-                            'elif args[0] == "load-module":\n'
-                            '    print(33)\n'
-                            'else:\n'
-                            '    sys.exit(2)\n')
+                            'print("called", *sys.argv[1:], file=sys.stderr)\n'
+                            'sys.exit(2)\n')
             fake.chmod(0o755)
             state = Path(directory) / 'aec-state'
-            env = self._aec_env(state, fake)
-            result = subprocess.run([str(DEPLOY / 'aec.sh'), 'start'], env=env,
-                                    capture_output=True)
-            self.assertEqual(result.returncode, 0)
-            self.assertEqual(state.read_text(), '33\n')
-
-    def test_aec_stop_tolerates_vanished_module(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fake = Path(directory) / 'pactl'
-            fake.write_text('#!/usr/bin/env python3\n'
-                            'import sys\n'
-                            'args = sys.argv[1:]\n'
-                            'if args == ["list", "short", "modules"]:\n'
-                            '    pass\n'
-                            'else:\n'
-                            '    sys.exit(2)\n')
-            fake.chmod(0o755)
-            state = Path(directory) / 'aec-state'
-            state.write_text('12\n')
             env = self._aec_env(state, fake)
             result = subprocess.run([str(DEPLOY / 'aec.sh'), 'stop'], env=env,
                                     capture_output=True)
             self.assertEqual(result.returncode, 0)
-            self.assertFalse(state.exists())
+            self.assertEqual(result.stderr, b'')
 
-    def test_aec_watch_restarts_asr_after_reloading_module(self):
+    def test_aec_watch_restarts_asr_when_the_recorder_is_on_the_wrong_source(self):
+        # The recorder stream survives its source disappearing (PulseAudio moves
+        # it to the default source), so the watchdog has to notice the mismatch
+        # and restart ASR; ASR is the only consumer of the configured mic.
+        # 录制流在源消失后不会报错（PulseAudio 会把它挪到默认源），因此守护必须发现
+        # 不匹配并重启 ASR；配置的麦克风只有 ASR 一个使用者。
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / 'pactl'
             fake.write_text('#!/usr/bin/env python3\n'
                             'import sys\n'
                             'args = sys.argv[1:]\n'
                             'if args == ["list", "short", "sources"]:\n'
-                            '    print("1 mic")\n'
-                            'elif args == ["list", "short", "sinks"]:\n'
-                            '    print("2 speaker")\n'
-                            'elif args == ["list", "short", "modules"]:\n'
-                            '    pass\n'
-                            'elif args[0] == "load-module":\n'
-                            '    print(44)\n'
+                            '    print("31 mic")\n'
+                            'elif args == ["list", "short", "clients"]:\n'
+                            '    print("160 protocol-native.c parec")\n'
+                            'elif args == ["list", "short", "source-outputs"]:\n'
+                            '    print("40 19 160 protocol-native.c s16le 1ch 16000Hz")\n'
                             'else:\n'
                             '    sys.exit(2)\n')
             fake.chmod(0o755)
@@ -176,9 +242,9 @@ class DeploymentTest(unittest.TestCase):
             result = subprocess.run([str(DEPLOY / 'aec.sh'), 'watch', '2'], env=env,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0)
-            self.assertEqual(state.read_text(), '44\n')
-            # The module is new, so the running parec is on a source that no
-            # longer exists: ASR must be restarted to reattach it.
+            self.assertIn('instead of mic (31)', result.stderr)
+            # The recorder sits on a source the deployment does not manage: ASR
+            # must be restarted to reattach it.
             self.assertIn('restart iir-asr.service', result.stderr)
 
     def test_aec_watch_waits_for_second_bad_round_before_restarting(self):
@@ -188,9 +254,7 @@ class DeploymentTest(unittest.TestCase):
                             'import sys\n'
                             'args = sys.argv[1:]\n'
                             'if args == ["list", "short", "sources"]:\n'
-                            '    print("19 mic\\n31 iir_aec_source")\n'
-                            'elif args == ["list", "short", "modules"]:\n'
-                            '    print("12 module-echo-cancel source_name=iir_aec_source")\n'
+                            '    print("31 mic\\n19 other")\n'
                             'elif args == ["list", "short", "clients"]:\n'
                             '    print("160 protocol-native.c parec")\n'
                             'elif args == ["list", "short", "source-outputs"]:\n'
@@ -210,20 +274,18 @@ class DeploymentTest(unittest.TestCase):
             self.assertEqual(two.returncode, 0)
             self.assertIn('restart iir-asr.service', two.stderr)
 
-    def test_aec_watch_leaves_asr_alone_when_module_is_healthy(self):
+    def test_aec_watch_leaves_asr_alone_when_the_recorder_is_on_the_source(self):
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / 'pactl'
             fake.write_text('#!/usr/bin/env python3\n'
                             'import sys\n'
                             'args = sys.argv[1:]\n'
                             'if args == ["list", "short", "sources"]:\n'
-                            '    print("1 mic\\n2 iir_aec_source")\n'
-                            'elif args == ["list", "short", "sinks"]:\n'
-                            '    print("2 speaker")\n'
-                            'elif args == ["list", "short", "modules"]:\n'
-                            '    print("12 module-echo-cancel source_name=iir_aec_source")\n'
-                            'elif args[0] == "load-module":\n'
-                            '    sys.exit(1)\n'
+                            '    print("31 mic")\n'
+                            'elif args == ["list", "short", "clients"]:\n'
+                            '    print("160 protocol-native.c parec")\n'
+                            'elif args == ["list", "short", "source-outputs"]:\n'
+                            '    print("40 31 160 protocol-native.c s16le 1ch 16000Hz")\n'
                             'else:\n'
                             '    sys.exit(2)\n')
             fake.chmod(0o755)
@@ -232,10 +294,10 @@ class DeploymentTest(unittest.TestCase):
             result = subprocess.run([str(DEPLOY / 'aec.sh'), 'watch', '1'], env=env,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0)
-            self.assertEqual(state.read_text(), '12\n')
+            self.assertEqual(result.stderr, '')
             self.assertNotIn('restart iir-asr', result.stderr)
 
-    def test_aec_watch_keeps_going_when_master_source_is_gone(self):
+    def test_aec_watch_reports_a_missing_microphone(self):
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / 'pactl'
             fake.write_text('#!/usr/bin/env python3\n'
@@ -243,8 +305,6 @@ class DeploymentTest(unittest.TestCase):
                             'args = sys.argv[1:]\n'
                             'if args == ["list", "short", "sources"]:\n'
                             '    print("9 other")\n'
-                            'elif args == ["list", "short", "modules"]:\n'
-                            '    pass\n'
                             'else:\n'
                             '    sys.exit(2)\n')
             fake.chmod(0o755)
@@ -255,9 +315,8 @@ class DeploymentTest(unittest.TestCase):
             # A missing microphone must not kill the watchdog: the USB device
             # comes back and the next round repairs the path.
             self.assertEqual(result.returncode, 0)
-            self.assertIn('master source or sink is missing', result.stderr)
+            self.assertIn('mic is missing', result.stderr)
             self.assertNotIn('restart iir-asr', result.stderr)
-            self.assertFalse(state.exists())
 
     def test_mediamtx_config_permissions(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -279,7 +338,8 @@ class DeploymentTest(unittest.TestCase):
                 {'action': 'read', 'path': 'camera'}])
             self.assertEqual(users[1]['permissions'], [
                 {'action': 'publish', 'path': 'robot_mic'},
-                {'action': 'read', 'path': 'platform_voice'}])
+                {'action': 'read', 'path': 'platform_voice'},
+                {'action': 'publish', 'path': 'camera'}])
 
     def test_udev_uses_selected_devices_and_rejects_overlap(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -615,7 +675,8 @@ with patch('urllib.request.urlopen', lambda req, timeout=0.5: io.BytesIO(json.du
             self.assertIn(core, req_line)
             self.assertIn(core, health)
         for opt in ('iir-asr.service', 'iir-aec.service', 'iir-aec-watch.service',
-                    'iir-vision-rknn.service', 'iir-mediamtx.service'):
+                    'iir-vision-rknn.service', 'iir-mediamtx.service',
+                    'iir-camera-bridge.service'):
             self.assertIn(opt, wants_line)
             self.assertNotIn(opt, req_line)
             self.assertNotIn(opt, health)

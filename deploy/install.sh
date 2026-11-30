@@ -38,6 +38,12 @@ else
 fi
 bash "$IIR_DEPLOY_DIR/install-python-deps.sh"
 "$IIR_PYTHON" -m pip install aiohttp numpy sherpa-onnx piper-tts "$root/Master/ROS/ros2_ws/src/iir_interaction"
+# piper-tts' console script has gone missing from the venv while the package
+# stayed installed (seen on the board); the audio service spawns `piper` by name,
+# so guarantee the wrapper exists next to the interpreter.
+# 板端出现过 piper-tts 包在、入口脚本却丢失的情况；音频服务按名字调用 piper，
+# 因此在此确保解释器旁一定有该包装脚本。
+install -D -m 0755 "$IIR_DEPLOY_DIR/piper.sh" "$(dirname "$IIR_PYTHON")/piper"
 : "${IIR_ROS_SETUP:?}"
 set +u
 source "$IIR_ROS_SETUP"
@@ -53,11 +59,21 @@ else
     exit 1
 fi
 bash "$IIR_DEPLOY_DIR/install-keywords.sh" "$IIR_DEPLOY_DIR/kws/keywords.txt" "$IIR_KWS_KEYWORDS"
+# Install the libpulse client policy that keeps autospawn off; without it any
+# client can bring back a competing PulseAudio daemon and break iir-pulse again.
+# 安装 libpulse 客户端策略以禁用 autospawn；否则任何客户端都可能重新拉起竞争实例，再次破坏 iir-pulse。
+install -D -m 0644 "$IIR_DEPLOY_DIR/pulse-client.conf" "$HOME/.config/pulse/client.conf"
 mkdir -p "$unit_dir"
 for unit in "$IIR_DEPLOY_DIR"/systemd/*; do
     cp -n "$unit" "$unit_dir/"
 done
 systemctl --user daemon-reload
+# The stock user-level PulseAudio (pulseaudio.socket/service) autospawns on the
+# shared runtime socket and makes iir-pulse exit 1; disable it so the private
+# daemon is the single owner of the runtime socket.
+# 发行版用户级 PulseAudio（pulseaudio.socket/service）会在共享运行时 socket 上自动拉起，
+# 导致 iir-pulse 以 1 退出；禁用它，让私有守护独占运行时 socket。
+systemctl --user disable --now pulseaudio.socket pulseaudio.service 2>/dev/null || true
 # Disable conflicting legacy single-stack units so iir-* services keep exclusive hardware and ROS node ownership.
 # 禁用冲突的旧版单机服务，防止与 iir-* 栈抢占串口/雷达并造成重复节点与 CPU/TF 异常。
 for legacy_unit in \

@@ -59,3 +59,16 @@
         reverse_proxy 127.0.0.1:8088
     }
 }
+
+# Plain-HTTP entry: a request to http://<board>:8080 is redirected to the TLS
+# console. The console is never served over plain HTTP because microphone
+# capture and crypto.randomUUID require a browser secure context, which only
+# HTTPS (or localhost) provides; port 80 needs root while this unit runs as the
+# board user, so 8080 is the highest-entry port available without privileges.
+# 明文 HTTP 入口：访问 http://<板卡>:8080 会重定向到 TLS 控制台。控制台绝不明文
+# 提供，因为麦克风采集与 crypto.randomUUID 需要浏览器安全上下文，只有 HTTPS
+# （或 localhost）满足；本单元以板卡用户运行，绑定 80 端口需要 root，故取无需
+# 提权的 8080 作为入口。
+http://:8080 {
+    redir {$IIR_LAN_DOMAIN}{uri} 308
+}

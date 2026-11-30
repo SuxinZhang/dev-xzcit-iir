@@ -118,8 +118,15 @@ fn run(cmd: &str, args: &[String]) -> Result<String, String> {
     }
 }
 
-/// Choose playback CLI and args: PulseAudio AEC sink in WP5 mode, raw ALSA otherwise.
-/// 根据是否处于 WP5/PulseAudio 环境选择播放命令（WP5 走 paplay 混音至 iir_aec_sink，避免与对讲争抢声卡）。
+/// Sink used when IIR_AUDIO_SINK is unset. The old `iir_aec_sink` virtual sink is
+/// gone: echo cancellation happens inside the microphone module, so announcements
+/// go straight to the ES8388 codec, whose audible output is the headphone port.
+/// 未设置 IIR_AUDIO_SINK 时的默认播放端。旧的 iir_aec_sink 虚拟 sink 已取消：
+/// 回声消除在麦克风模块内完成，播报直接走 ES8388 编解码器，其可出声通路是耳机口。
+const DEFAULT_PULSE_SINK: &str = "alsa_output.platform-es8388-sound.stereo-fallback";
+
+/// Choose playback CLI and args: PulseAudio sink in WP5 mode, raw ALSA otherwise.
+/// 根据是否处于 WP5/PulseAudio 环境选择播放命令（WP5 走 paplay 混音至配置的 sink，避免与对讲争抢声卡）。
 fn playback_command(
     use_pulse: bool,
     sink_override: Option<&str>,
@@ -130,7 +137,7 @@ fn playback_command(
         let sink = sink_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("iir_aec_sink");
+            .unwrap_or(DEFAULT_PULSE_SINK);
         return (
             "paplay",
             vec!["--device".into(), sink.to_string(), wav_path.to_string()],
@@ -267,11 +274,11 @@ mod tests {
     }
 
     #[test]
-    fn playback_command_uses_pulse_aec_sink_in_wp5() {
+    fn playback_command_uses_the_configured_sink_in_wp5() {
         let (cmd, args, dev) = playback_command(true, None, 2, "/tmp/test.wav");
         assert_eq!(cmd, "paplay");
-        assert_eq!(args, vec!["--device", "iir_aec_sink", "/tmp/test.wav"]);
-        assert_eq!(dev, "pulse:iir_aec_sink");
+        assert_eq!(args, vec!["--device", DEFAULT_PULSE_SINK, "/tmp/test.wav"]);
+        assert_eq!(dev, format!("pulse:{DEFAULT_PULSE_SINK}"));
 
         let (cmd2, args2, dev2) = playback_command(true, Some("custom_sink"), 2, "/tmp/test.wav");
         assert_eq!(cmd2, "paplay");
