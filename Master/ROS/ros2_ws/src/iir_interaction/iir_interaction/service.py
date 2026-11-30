@@ -148,7 +148,15 @@ class AudioService:
         for location in locations:
             try:
                 async with self.client.delete(location) as response:
-                    if response.status not in (200, 204):
+                    # MediaMTX answers 400 "invalid secret" (or 404) once the WHEP
+                    # session behind the location no longer exists, which happens
+                    # after a MediaMTX restart. The resource is already gone, so the
+                    # delete is idempotent here; treating it as a failure would pin
+                    # the session in "closing" forever and block every later offer.
+                    # MediaMTX 对已不存在的 WHEP 会话返回 400 "invalid secret"（或 404），
+                    # 这在 MediaMTX 重启后会出现。此时资源已不存在，删除是幂等的；
+                    # 若当作失败，会话会永久停在 closing 并堵住后续所有 offer。
+                    if response.status not in (200, 204, 400, 404):
                         raise Failure(502, f'MediaMTX DELETE failed: {response.status}')
                 async with self.lock:
                     session['locations'].remove(location)
@@ -198,10 +206,13 @@ class AudioService:
             session['kinds'].append(kind)
         async with self.media_lock:
             async with self.lock:
-                if any(value['state'] == 'closing' and value['locations'] for value in self.sessions.values()):
-                    session['kinds'].remove(kind)
-                    raise Failure(409, 'session cleanup is pending')
-                stale = [key for key, value in self.sessions.items() if value['state'] in ('interrupted', 'failed') and value['locations']]
+                # Retry every cleanup that still holds a MediaMTX location, not
+                # just interrupted/failed ones: a closing session whose delete
+                # failed once would otherwise block this offer with no path to
+                # recovery short of a service restart.
+                # 重试所有仍持有 MediaMTX 地址的清理，而不只是 interrupted/failed：
+                # 否则一次删除失败的 closing 会话会一直挡住新 offer，只能重启服务。
+                stale = [key for key, value in self.sessions.items() if value['state'] in ('interrupted', 'failed', 'closing') and value['locations']]
             try:
                 for old_sid in stale:
                     await self.cleanup_session(old_sid)
@@ -210,6 +221,9 @@ class AudioService:
                     session['kinds'].remove(kind)
                 raise
             async with self.lock:
+                if any(value['state'] == 'closing' and value['locations'] for value in self.sessions.values()):
+                    session['kinds'].remove(kind)
+                    raise Failure(409, 'session cleanup is pending')
                 if session['state'] in ('failed', 'interrupted', 'closing'):
                     session['kinds'].remove(kind)
                     raise Failure(409, 'session was interrupted')
@@ -248,8 +262,13 @@ class AudioService:
                 session['state'] = 'failed'
                 self.arbiter.release(sid)
                 raise
-            session['state'] = 'starting'
-        return web.json_response({'state': 'starting'})
+            # spawn() already proved the pipeline survived its first 200 ms, so the
+            # session is playing by the time activate answers; leaving it on
+            # 'starting' forever made /status report a state no code ever left.
+            # spawn() 已经确认流水线活过前 200 ms，因此 activate 返回时已在播放；
+            # 之前一直停在 'starting'，/status 会永远报一个没人会离开的状态。
+            session['state'] = 'active'
+        return web.json_response({'state': 'active'})
 
     async def delete_session(self, request):
         sid = request.match_info['sid']

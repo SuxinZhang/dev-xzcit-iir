@@ -107,7 +107,7 @@ class OfferTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status, 409)
         r = await self.client.get('/status', headers=self.auth)
         status = await r.json()
-        self.assertEqual(status['playback_state'], 'starting')
+        self.assertEqual(status['playback_state'], 'active')
         self.assertEqual(status['owner']['request_id'], sid)
         r = await self.client.post('/sos', headers=self.auth, json={'active': True})
         self.assertEqual(r.status, 200)
@@ -155,6 +155,7 @@ class MediaConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         from aiohttp import web
         self.entered, self.release = asyncio.Event(), asyncio.Event()
         self.posts, self.deletes, self.fail_delete = 0, 0, False
+        self.delete_status = 204
         async def offer(request):
             self.posts += 1
             if self.posts == 1:
@@ -166,7 +167,7 @@ class MediaConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             if self.fail_delete:
                 self.fail_delete = False
                 return web.Response(status=500)
-            return web.Response(status=204)
+            return web.Response(status=self.delete_status)
         app = web.Application()
         app.router.add_post('/camera/whep', offer)
         app.router.add_post('/platform_voice/whip', offer)
@@ -227,6 +228,25 @@ class MediaConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.delete(f'/sessions/{sid}?owner=a', headers=self.auth)
         self.assertEqual(response.status, 200)
         self.assertEqual(self.deletes, 2)
+
+    async def test_vanished_media_session_does_not_block_new_offers(self):
+        # MediaMTX answers 400 "invalid secret" once a WHEP session is gone
+        # (e.g. after a MediaMTX restart). The delete must be treated as
+        # already-done, otherwise the closing session blocks every later offer.
+        # MediaMTX 对已消失的 WHEP 会话返回 400 "invalid secret"（如重启后）。
+        # 此时删除应视为已完成，否则 closing 会话会堵住后续所有 offer。
+        self.release.set()
+        self.delete_status = 400
+        old = await self.create('a', 'video')
+        response = await self.client.post(f'/sessions/{old}/offer', headers=self.auth, json={'owner': 'a', 'kind': 'camera', 'sdp': 'x'})
+        self.assertEqual(response.status, 200)
+        response = await self.client.delete(f'/sessions/{old}?owner=a', headers=self.auth)
+        self.assertEqual(response.status, 200)
+        new = await self.create('b', 'video')
+        response = await self.client.post(f'/sessions/{new}/offer', headers=self.auth, json={'owner': 'b', 'kind': 'camera', 'sdp': 'x'})
+        self.assertEqual(response.status, 200)
+        status = await (await self.client.get('/status', headers=self.auth)).json()
+        self.assertEqual({s['state'] for s in status['sessions'].values()}, {'reserved'})
 
     async def test_disconnected_offer_then_close_owner_cleans_resource(self):
         import asyncio

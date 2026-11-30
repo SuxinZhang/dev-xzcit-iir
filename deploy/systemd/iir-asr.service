@@ -26,11 +26,11 @@ Environment=IIR_KWS_THRESHOLD=0.25
 Environment=IIR_KWS_TRAILING_BLANKS=1
 Environment=IIR_WAKE_WINDOW_SECONDS=6
 Environment=IIR_ASR_MIN_SILENCE_SECONDS=0.4
-# aec.sh start is idempotent and reloads the echo-cancel module when the
-# recorded one vanished, so every restart of this unit also repairs the audio
-# path that parec needs. Without it a dead module means a silent crash loop.
-# aec.sh start 可重复执行，模块消失时会重新加载，因此本单元每次重启都会顺带修复
-# parec 依赖的音频链路；否则模块一消失就变成静默的崩溃循环。
+# aec.sh start is idempotent: it verifies the configured source/sink, unmutes the
+# sink and re-selects the wired output port, so every restart of this unit also
+# repairs the state parec depends on. It loads no PulseAudio module.
+# aec.sh start 幂等执行：校验配置的输入源/输出端、解除静音并重新选择有线输出口，
+# 因此本单元每次重启都会顺带修复 parec 依赖的状态；它不加载任何 PulseAudio 模块。
 ExecStartPre=/usr/bin/env ${IIR_DEPLOY_DIR}/aec.sh start
 ExecStartPre=/usr/bin/python3 ${IIR_DEPLOY_DIR}/wait-ready.py audio
 ExecStart=/usr/bin/env ${IIR_PYTHON} -m iir_interaction.asr
