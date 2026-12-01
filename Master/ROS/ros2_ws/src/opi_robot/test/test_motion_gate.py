@@ -409,17 +409,6 @@ def test_node_ultrasonic_rearm_topic():
     assert st['ultrasonic']['valid'] is True and st['reason'] == 'ok'
 
 
-def test_web_us_view_never_says_pass_when_invalid():
-    """网页状态负载只转述服务端：无效时 ultrasonic.valid=False / deny=True。"""
-    node = make_node()
-    feed(node, us=float('nan'))                # [2026-11-18] 坏数据 → 无效
-    node.decide()
-    us = report(node)['ultrasonic']
-    assert us['valid'] is False and us['deny'] is True
-    html = open('opi_robot/web_node/console_page.html', encoding='utf-8').read()
-    assert "us.fault === true || us.valid === false" in html
-    assert "usM !== null ? '通行'" not in html
-
 
 # ---------------------------------------------------------------- 慢行区
 

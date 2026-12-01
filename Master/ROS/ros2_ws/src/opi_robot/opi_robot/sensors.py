@@ -1,12 +1,12 @@
-"""网页端传感器新鲜度与诊断解析的纯逻辑。
+"""Sensor freshness and diagnostic parsing (pure logic).
 
-把"数据什么时候算新鲜"和"诊断怎么解读"从 web_debug 里抽出来，
-这样无需启动 HTTP 服务即可测试。
+Extracted from the retired ``web_node`` so the shipped diagnostic script
+(``scripts/real_ros_diag_check.py``) keeps working without the legacy web stack.
 
 关键规则：**断线后不能继续显示旧帧当作实时数据**。
 过期数据一律返回状态 ``stale``，绝不返回 ``fresh``。
 """
-from ..diagnostic_level import decode_level
+from .diagnostic_level import decode_level
 
 CONNECTING = 'connecting'
 FRESH = 'fresh'
@@ -91,10 +91,7 @@ def level_to_state(level):
 def sensor_view(lidar_diag, lidar_diag_t, scan_t, image_t, now,
                 scan_timeout=1.0, image_timeout=1.0,
                 diag_timeout=3.0):
-    """汇总三个传感器视图，供网页直接渲染。
-
-    返回字段全部是字符串或简单数值，不含 inf/nan，可直接进 JSON。
-    """
+    """汇总三个传感器视图。返回字段全部是字符串或简单数值，不含 inf/nan。"""
     diag_state = UNKNOWN
     if lidar_diag is not None:
         diag_age = None if lidar_diag_t is None else now - lidar_diag_t

@@ -29,7 +29,7 @@ def generate_launch_description():
     lidar_port = LaunchConfiguration('lidar_port')
     enable_cmd = LaunchConfiguration('enable_cmd_vel')
     angle_origin = LaunchConfiguration('angle_origin')
-    patrol_map_yaml = LaunchConfiguration('patrol_map_yaml')
+
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -47,17 +47,7 @@ def generate_launch_description():
                               description='是否发布 cmd_vel，第一阶段保持 false'),
         DeclareLaunchArgument('angle_origin', default_value='mirror',
                               description='角度约定：mirror 或 raw'),
-        # 巡航路线绑定地图内容（yaml 内 image 指向的 pgm 一并哈希）。
-        # 不给就保持空串：网页侧按"地图未知"拒绝保存/开始巡航，
-        # 不会拿一条来历不明的路线去跑。
-        DeclareLaunchArgument(
-            'patrol_map_yaml', default_value='',
-            description='地图 yaml 路径（SLAM/nav2 保存的地图），路线按它绑定'),
-
-        # Disable legacy web_debug when WP5 iir-web (Web-Next) owns port 8088.
-        # 当 WP5 由 iir-web (Web-Next) 占用 8088 端口时，通过该参数关闭旧版 web_debug，防止抢占端口与多余 CPU 消耗。
-        DeclareLaunchArgument('enable_web_debug', default_value='true'),
-        # WP4 inspection vision stays opt-in until a measured model and labels are supplied.
+# WP4 inspection vision stays opt-in until a measured model and labels are supplied.
         # 在提供实测模型与标签前，WP4 巡检视觉保持可选启用。
         DeclareLaunchArgument('enable_inspection_vision', default_value='false'),
         DeclareLaunchArgument('inspection_backend', default_value='auto'),
@@ -67,8 +57,7 @@ def generate_launch_description():
         DeclareLaunchArgument('body_half_length', default_value='0.0'),
         DeclareLaunchArgument('body_half_width', default_value='0.0'),
         DeclareLaunchArgument('body_center_x', default_value='0.0'),
-        DeclareLaunchArgument('charging_config', default_value=str(
-            Path(__file__).resolve().parents[1] / 'config' / 'wp3_charging.yaml')),
+
         DeclareLaunchArgument('enable_camera_tf', default_value='false'),
         DeclareLaunchArgument('camera_x', default_value=''),
         DeclareLaunchArgument('camera_y', default_value=''),
@@ -171,19 +160,4 @@ def generate_launch_description():
             }],
         ),
 
-        Node(
-            package='opi_robot',
-            executable='web_debug',
-            name='web_debug',
-            output='screen',
-            condition=IfCondition(LaunchConfiguration('enable_web_debug')),
-            # 控制台显示的安全开关。launch 里如实传 false/false：
-            # 这里只负责"显示真实值"，不负责打开驱动。
-            parameters=[LaunchConfiguration('charging_config'), {
-                'drive_enable': False,
-                'drive_input_enable': False,
-                'drive_firmware_protocol': 'baseline',
-                'patrol_map_yaml': patrol_map_yaml,
-            }],
-        ),
-    ])
+        ])

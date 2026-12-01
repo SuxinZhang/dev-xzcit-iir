@@ -75,10 +75,3 @@ fusion_node:
     # 关闭自动转向，未知方向一律当未知而不是空闲
     auto_turn: false
 
-web_node:
-  ros__parameters:
-    http_port: 8088
-    image_hz: 5.0
-    scan_timeout: 1.0
-    image_timeout: 1.0
-    diag_timeout: 3.0

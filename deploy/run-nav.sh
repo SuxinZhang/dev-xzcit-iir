@@ -76,7 +76,7 @@ cleanup() {
 }
 trap 'cleanup INT; exit 0' INT TERM
 
-# 1. opi_robot (camera, lidar, fusion, web_debug).
+# 1. opi_robot (camera, lidar, fusion).
 # 1. 启动 opi_robot（相机、雷达、融合、调试节点）。
 robot_launch_args=(
     "video_device:=$video_device"
@@ -85,7 +85,7 @@ robot_launch_args=(
     "body_half_length:=$body_half_length"
     "body_half_width:=$body_half_width"
     "body_center_x:=$body_center_x"
-    "enable_web_debug:=false"
+
 )
 ros2 launch opi_robot robot.launch.py "${robot_launch_args[@]}" &
 pids+=("$!")

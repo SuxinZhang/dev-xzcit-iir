@@ -1159,7 +1159,7 @@ class BridgeShim(Node):
                 # 回执；一次性边沿命令，不重放。
                 self._relocalize_global(cmd)
             elif kind == 'inspection_capture':
-                from opi_robot.web_node.inspection_capture import build_capture_hook
+                from inspection_capture import build_capture_hook
                 build_capture_hook(self)(cmd['index'], {})
             elif kind == 'patrol_status':
                 frame = cmd.get('frame')
