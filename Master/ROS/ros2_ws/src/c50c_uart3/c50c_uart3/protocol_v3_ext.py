@@ -240,15 +240,15 @@ class ExtTelemetryFrame:
 
     @property
     def sos_active(self) -> bool:
-        """True when physical PE5 or remote SOS emergency stop is active.
-        物理 PE5 或远程 SOS 紧急报警触发时为 true。
+        """True when remote/software SOS emergency stop is active.
+        远程/软件 SOS 紧急报警触发时为 true。
         """
         return bool(self.safety_flags & 0x01)
 
     @property
     def pe4_estop(self) -> bool:
-        """True when PE4 hardware E-stop switch is asserted LOW.
-        硬件急停开关 PE4 拉低触发急停时为 true。
+        """Reserved: PE4 physical E-stop is retired; safety_flags bit1 is always 0.
+        保留字段：PE4 物理急停已退役；safety_flags bit1 恒为 0。
         """
         return bool(self.safety_flags & 0x02)
 
@@ -268,8 +268,8 @@ class ExtTelemetryFrame:
 
     @property
     def d50a_fault(self) -> bool:
-        """True when D50A RS485 motor driver reported active protection alarms.
-        D50A RS485 电机驱动器上报保护故障报警时为 true。
+        """Reserved: D50A RS485 monitoring is retired; safety_flags bit4 is always 0.
+        保留字段：D50A RS485 监控已退役；safety_flags bit4 恒为 0。
         """
         return bool(self.safety_flags & 0x10)
 

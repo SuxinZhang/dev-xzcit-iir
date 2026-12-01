@@ -49,8 +49,6 @@ extern DMA_HandleTypeDef hdma_usart3_tx;
 #define IIR_DIN2_GPIO_Port GPIOA
 #define IIR_DIN2_Pin       GPIO_PIN_8
 
-#define IIR_EN_GPIO_Port   GPIOE
-#define IIR_EN_Pin         GPIO_PIN_4
 
 #define IIR_KEY_GPIO_Port  GPIOC
 #define IIR_KEY_Pin        GPIO_PIN_5
@@ -74,15 +72,13 @@ extern DMA_HandleTypeDef hdma_usart3_tx;
 #define IIR_OLED_DC_GPIO_Port  GPIOE
 #define IIR_OLED_DC_Pin        GPIO_PIN_0
 
-/* WP2 peripheral pin mappings (HC-SR04, SOS EXTI5, ICM-20948 SW-I2C, CAN1).
- * WP2 新增外设引脚映射定义（超声波、SOS 按键、ICM-20948 软件 I2C、CAN1 回充）。 */
+/* WP2 peripheral pin mappings (HC-SR04, ICM-20948 SW-I2C, CAN1).
+ * WP2 新增外设引脚映射定义（超声波、ICM-20948 软件 I2C、CAN1 回充）。 */
 #define IIR_HC_ECHO_GPIO_Port  GPIOE
 #define IIR_HC_ECHO_Pin        GPIO_PIN_9
 #define IIR_HC_TRIG_GPIO_Port  GPIOE
 #define IIR_HC_TRIG_Pin        GPIO_PIN_11
 
-#define IIR_SOS_GPIO_Port      GPIOE
-#define IIR_SOS_Pin            GPIO_PIN_5
 
 #define IIR_IMU_SDA_GPIO_Port  GPIOB
 #define IIR_IMU_SDA_Pin        GPIO_PIN_8

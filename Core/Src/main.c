@@ -18,7 +18,7 @@
 #include "app_tasks.h"
 #include "hc_sr04/bsp_hc_sr04.h"
 #include "icm20948/bsp_icm20948.h"
-#include "sos_button/bsp_sos.h"
+
 #include "uartx/bsp_uartx.h"
 
 /* Global HAL peripheral handles.
@@ -259,23 +259,14 @@ static void MX_GPIO_Init(void)
     gpio.Speed = GPIO_SPEED_FREQ_HIGH;
     HAL_GPIO_Init(GPIOB, &gpio);
 
-    /* Hardware enable switch PE4 and user button PC5 as pull-up inputs.
-     * 硬件使能开关 PE4 与用户按键 PC5 配置为上拉输入。 */
-    gpio.Pin = IIR_EN_Pin;
+    /* User button PC5 as pull-up input.
+     * 用户按键 PC5 配置为上拉输入。 */
+    gpio.Pin = IIR_KEY_Pin;
     gpio.Mode = GPIO_MODE_INPUT;
     gpio.Pull = GPIO_PULLUP;
     gpio.Speed = GPIO_SPEED_FREQ_LOW;
-    HAL_GPIO_Init(IIR_EN_GPIO_Port, &gpio);
-
-    gpio.Pin = IIR_KEY_Pin;
     HAL_GPIO_Init(IIR_KEY_GPIO_Port, &gpio);
 
-    /* Physical SOS button PE5 as pull-up falling-edge external interrupt (EXTI5).
-     * PE5 物理 SOS 紧急按钮配置为上拉下降沿触发外部中断（EXTI5）。 */
-    gpio.Pin = IIR_SOS_Pin;
-    gpio.Mode = GPIO_MODE_IT_FALLING;
-    gpio.Pull = GPIO_PULLUP;
-    HAL_GPIO_Init(IIR_SOS_GPIO_Port, &gpio);
 
     /* ICM-20948 INT1 pin PD3 as rising-edge external interrupt (EXTI3).
      * PD3 配置为 ICM-20948 数据就绪上升沿外部中断（EXTI3）。 */
@@ -286,8 +277,7 @@ static void MX_GPIO_Init(void)
 
     HAL_NVIC_SetPriority(EXTI3_IRQn, 5, 0);
     HAL_NVIC_EnableIRQ(EXTI3_IRQn);
-    HAL_NVIC_SetPriority(EXTI9_5_IRQn, 5, 0);
-    HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+
 }
 
 static void MX_DMA_Init(void)
@@ -499,7 +489,7 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
 
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
-    BSP_Sos_OnExtiIrq(GPIO_Pin);
+
     BSP_Icm20948_OnExtiIrq(GPIO_Pin);
 }
 

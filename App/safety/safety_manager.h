@@ -1,7 +1,7 @@
 /**
  * @file safety_manager.h
  * @brief Pure-C Fail-Closed chassis safety state machine and audio/visual priority
- *        arbiter (PE4 E-stop, PE5 SOS, UART watchdog, battery undervoltage, D50A fault).
+ *        arbiter (remote SOS, UART watchdog, battery undervoltage).
  *        零 HAL 依赖的纯 C 故障安全（Fail-Closed）底盘安全状态机与声光报警优先级仲裁器。
  */
 
@@ -89,9 +89,6 @@ typedef enum {
  *        本地安全锁存状态及上位机声光覆盖配置结构体。
  */
 typedef struct {
-    /** True while physical PE5 SOS alarm is latched until reset.
-     *  物理 PE5 SOS 按键触发后锁存为 true，直到上位机/手动合法复位。 */
-    bool physical_sos_latched;
 
     /** True while host SET_SOS(1) emergency stop is active.
      *  上位机下发 SET_SOS(1) 远程紧急报警期间为 true。 */
@@ -119,13 +116,6 @@ typedef struct {
  *        每个控制周期采集的硬件与通信链路安全输入快照。
  */
 typedef struct {
-    /** Hardware enable switch state on PE4 (true = HIGH/enabled, false = LOW/E-stop).
-     *  PE4 硬件使能开关电平状态（true 表示高电平使能，false 表示急停）。 */
-    bool hw_enable_pin_high;
-
-    /** Instantaneous physical SOS button state on PE5 (true = pressed/LOW).
-     *  PE5 物理 SOS 按键瞬时按压状态（true 表示按键正在被按下/低电平）。 */
-    bool physical_sos_pressed;
 
     /** True when USART3 command watchdog has exceeded its timeout (> 500 ms).
      *  USART3 上位机指令看门狗已超时（> 500 ms）时为 true。 */
@@ -198,27 +188,10 @@ typedef struct {
 void IIR_Safety_Init(IIR_SafetyState *state, uint16_t undervolt_mv);
 
 /**
- * @brief Latch the physical PE5 SOS emergency stop state.
- *        锁存 PE5 物理按键触发的 SOS 紧急停机报警态。
- */
-void IIR_Safety_LatchPhysicalSos(IIR_SafetyState *state);
-
-/**
- * @brief Clear the physical SOS latch only if the button is physically released.
- *        仅当 PE5 物理按键已松开时才允许清除物理 SOS 锁存标志。
- *
- * @return true if physical_sos_latched is now false; false if still held pressed.
- *         若成功清除返回 true；若按键仍被按住维持锁存则返回 false。
- */
-bool IIR_Safety_ClearPhysicalSos(IIR_SafetyState *state, bool physical_sos_still_pressed);
-
-/**
  * @brief Apply remote SET_SOS(active) command from host bridge.
  *        处理上位机下发的远程 SET_SOS(active) 报警置位与复位指令。
  */
-void IIR_Safety_SetRemoteSos(IIR_SafetyState *state,
-                             bool active,
-                             bool physical_sos_still_pressed);
+void IIR_Safety_SetRemoteSos(IIR_SafetyState *state, bool active);
 
 /**
  * @brief Set remote LED and buzzer indicator override via SET_LED_BEEP.

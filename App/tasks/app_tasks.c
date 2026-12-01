@@ -25,7 +25,7 @@
 #include "protocol_v3.h"
 #include "fw_version.h"
 #include "safety_manager.h"
-#include "sos_button/bsp_sos.h"
+
 #include "uartx/bsp_uartx.h"
 
 #include <math.h>
@@ -166,11 +166,7 @@ static void control_task(void *arg)
             } else if (st == IIR_PROTO_RX_DOCK_PERMISSION && !host_stopped) {
                 BSP_CanDock_ApplyTargetPermission(ev.dock_generation, now_ms);
             } else if (st == IIR_PROTO_RX_SOS_CMD) {
-                const bool sos_pressed = BSP_Sos_IsPressed();
-                IIR_Safety_SetRemoteSos(&s_safety_state, ev.sos_active, sos_pressed);
-                if (!ev.sos_active) {
-                    (void)BSP_Sos_ClearLatch();
-                }
+                IIR_Safety_SetRemoteSos(&s_safety_state, ev.sos_active);
             } else if (st == IIR_PROTO_RX_LED_BEEP_CMD) {
                 IIR_Safety_SetLedBeepOverride(&s_safety_state,
                                               ev.led_beep_mode,
@@ -180,13 +176,6 @@ static void control_task(void *arg)
             }
         }
 
-        /* Debounce PE5 physical SOS input and latch into pure-C safety state machine.
-         * 对 PE5 物理 SOS 按键进行 20 ms 消抖并锁存至纯 C 安全状态机。 */
-        BSP_Sos_Update(now_ms);
-        const bool sos_pressed_now = BSP_Sos_IsPressed();
-        if (BSP_Sos_IsLatched()) {
-            IIR_Safety_LatchPhysicalSos(&s_safety_state);
-        }
 
         /* Advance CAN1 auto-dock monitor and fetch atomic snapshots for active sensors.
          * 更新 CAN1 自动回充在线监测，并原子读取 IMU 与超声波最新传感器快照。 */
@@ -209,8 +198,7 @@ static void control_task(void *arg)
         const uint16_t ultrasonic_mm = BSP_HcSr04_GetDistanceMm();
 
         const IIR_SafetyInputs safety_in = {
-            .hw_enable_pin_high = BSP_Motor_IsHwEnabled(),
-            .physical_sos_pressed = sos_pressed_now,
+
             .uart_timed_out = IIR_Proto_WatchdogIsTimedOut(&s_cmd_wd, now_ms),
             .host_stopped = host_stopped,
             .battery_mv = bat_mv,
@@ -541,7 +529,7 @@ bool IIR_AppTasks_Start(const IIR_AppHwHandles *hw)
      * 外部扩展传感器总线（ICM-20948、CAN1 回充）在离线时安全降级标记，不阻塞底盘核心启动。 */
     (void)BSP_Icm20948_Init();
     (void)BSP_CanDock_Init();
-    BSP_Sos_Init();
+
     BSP_Buzzer_Set(false);
     BSP_Rgb_Set(false, true, false);
     BSP_Oled_Init();

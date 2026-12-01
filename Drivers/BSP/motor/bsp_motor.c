@@ -105,12 +105,7 @@ bool BSP_Motor_Init(TIM_HandleTypeDef *htim_pwm, int16_t max_pwm)
     return true;
 }
 
-bool BSP_Motor_IsHwEnabled(void)
-{
-    /* PE4 is pulled up and reads SET when the enable switch allows motion.
-     * PE4 上拉输入，使能开关处于运行档时为高电平，急停按下时拉低为低电平。 */
-    return HAL_GPIO_ReadPin(IIR_EN_GPIO_Port, IIR_EN_Pin) == GPIO_PIN_SET;
-}
+
 
 void BSP_Motor_ReadCcr(uint16_t out_ccr[4])
 {

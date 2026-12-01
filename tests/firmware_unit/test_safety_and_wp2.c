@@ -40,11 +40,8 @@ static void test_safety_state_machine(void)
     assert(st.undervolt_mv == IIR_SAFETY_DEFAULT_UNDERVOLT_MV);
 
     IIR_SafetyInputs in = {
-        .hw_enable_pin_high = true,
-        .physical_sos_pressed = false,
         .uart_timed_out = false,
         .battery_mv = 24000u,
-
         .docking_active = false,
         .now_ms = 0u,
     };
@@ -73,10 +70,9 @@ static void test_safety_state_machine(void)
     assert(dec.rgb_mode == IIR_RGB_MODE_BLUE_DOCK);
     assert(dec.rgb_blue && dec.buzzer_active);
 
-    /* Physical PE5 SOS press and latch immediately cut PWM and override to SOS alarm.
-     * 物理 PE5 SOS 按下及锁存后立即切断电机并强制切入最高优先级声光爆闪报警。 */
-    IIR_Safety_LatchPhysicalSos(&st);
-    in.physical_sos_pressed = true;
+    /* Remote SET_SOS(1) software E-stop immediately cuts PWM and overrides to SOS alarm.
+     * 远程软件 SET_SOS(1) 急停立即切断电机并强制切入最高优先级声光爆闪报警。 */
+    IIR_Safety_SetRemoteSos(&st, true);
     in.now_ms = 0u;
     dec = IIR_Safety_Evaluate(&st, &in);
     assert(!dec.allow_motor_output);
@@ -93,37 +89,21 @@ static void test_safety_state_machine(void)
     dec = IIR_Safety_Evaluate(&st, &in);
     assert(!dec.rgb_red && !dec.buzzer_active);
 
-    /* Cannot clear physical SOS latch while PE5 button remains pressed.
-     * 当 PE5 按钮仍处于按压状态时拒绝清除 SOS 锁存。 */
-    assert(!IIR_Safety_ClearPhysicalSos(&st, true));
-    IIR_Safety_SetRemoteSos(&st, false, true);
-    assert(st.physical_sos_latched);
-
-    /* Releasing PE5 button + remote SET_SOS(0) restores normal healthy gate.
-     * 松开 PE5 按钮并下发 SET_SOS(0) 后方可合法解除 SOS 并恢复正常使能。 */
-    in.physical_sos_pressed = false;
-    IIR_Safety_SetRemoteSos(&st, false, false);
+    /* Remote SET_SOS(0) releases the SOS alarm and restores the healthy gate.
+     * 远程 SET_SOS(0) 解除 SOS 报警并恢复正常使能。 */
+    IIR_Safety_SetRemoteSos(&st, false);
     IIR_Safety_SetLedBeepOverride(&st, 0u, false);
     dec = IIR_Safety_Evaluate(&st, &in);
     assert(dec.allow_motor_output);
     assert(!dec.sos_active);
 
-    /* Remote SET_SOS(1) locks out motor independently of PE5.
-     * 远程 SET_SOS(1) 同样在 STM32 本地立即切断电机输出。 */
-    IIR_Safety_SetRemoteSos(&st, true, false);
-    dec = IIR_Safety_Evaluate(&st, &in);
-    assert(!dec.allow_motor_output && dec.sos_active);
-    IIR_Safety_SetRemoteSos(&st, false, false);
 
-
-    /* PE4 E-stop, UART watchdog timeout, and battery undervoltage Fail-Closed checks.
-     * PE4 急停、USART3 看门狗超时与电池严重欠压故障安全停机校验。 */
-    in.hw_enable_pin_high = false;
+    /* UART watchdog timeout and battery undervoltage Fail-Closed checks.
+     * USART3 看门狗超时与电池严重欠压故障安全停机校验。 */
     in.uart_timed_out = true;
     in.battery_mv = 19800u;
     dec = IIR_Safety_Evaluate(&st, &in);
     assert(!dec.allow_motor_output);
-    assert((dec.stop_reason_mask & IIR_SAFETY_STOP_PE4_ESTOP) != 0u);
     assert((dec.stop_reason_mask & IIR_SAFETY_STOP_UART_TIMEOUT) != 0u);
     assert((dec.stop_reason_mask & IIR_SAFETY_STOP_UNDERVOLT) != 0u);
 }
@@ -574,14 +554,11 @@ static void test_enter_isp_safety_interlock(void)
     assert((IIR_Safety_CheckEnterIsp(&st, &in) & IIR_ISP_REJECT_PWM_NONZERO) != 0u);
     in.applied_pwm[3] = 0;
 
-    /* Active SOS (physical latch, remote SOS, or input SOS flag) must be rejected.
-     * 处于 SOS 态（物理锁存、远程 SOS 或输入标志）时必须拒绝进入 ISP。 */
-    IIR_Safety_LatchPhysicalSos(&st);
+    /* Active remote SOS (software) must be rejected.
+     * 处于远程软件 SOS 态时必须拒绝进入 ISP。 */
+    IIR_Safety_SetRemoteSos(&st, true);
     assert((IIR_Safety_CheckEnterIsp(&st, &in) & IIR_ISP_REJECT_SOS_ACTIVE) != 0u);
-    assert(IIR_Safety_ClearPhysicalSos(&st, false));
-    IIR_Safety_SetRemoteSos(&st, true, false);
-    assert((IIR_Safety_CheckEnterIsp(&st, &in) & IIR_ISP_REJECT_SOS_ACTIVE) != 0u);
-    IIR_Safety_SetRemoteSos(&st, false, false);
+    IIR_Safety_SetRemoteSos(&st, false);
 
     /* Auto-docking motion active must be rejected.
      * 处于自动回充对接运动中时必须拒绝进入 ISP。 */

@@ -110,9 +110,4 @@ void EXTI3_IRQHandler(void)
     HAL_GPIO_EXTI_IRQHandler(IIR_IMU_INT_Pin);
 }
 
-void EXTI9_5_IRQHandler(void)
-{
-    /* Handle PE5 physical SOS button falling-edge external interrupt.
-     * 响应 PE5 物理一键呼救（SOS）按钮下降沿外部中断。 */
-    HAL_GPIO_EXTI_IRQHandler(IIR_SOS_Pin);
-}
+

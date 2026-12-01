@@ -23,50 +23,12 @@ void IIR_Safety_Init(IIR_SafetyState *state, uint16_t undervolt_mv)
     state->alarm_blink_period_ms = IIR_SAFETY_DEFAULT_BLINK_MS;
 }
 
-void IIR_Safety_LatchPhysicalSos(IIR_SafetyState *state)
+void IIR_Safety_SetRemoteSos(IIR_SafetyState *state, bool active)
 {
     if (state == NULL) {
         return;
     }
-    state->physical_sos_latched = true;
-}
-
-bool IIR_Safety_ClearPhysicalSos(IIR_SafetyState *state, bool physical_sos_still_pressed)
-{
-    if (state == NULL) {
-        return false;
-    }
-
-    /* Fail-Closed: refuse clearing the SOS latch while PE5 button remains held LOW.
-     * 故障安全约束：当 PE5 物理 SOS 按键仍被按下时，拒绝解除 SOS 锁存态。 */
-    if (physical_sos_still_pressed) {
-        state->physical_sos_latched = true;
-        return false;
-    }
-
-    state->physical_sos_latched = false;
-    return true;
-}
-
-void IIR_Safety_SetRemoteSos(IIR_SafetyState *state,
-                             bool active,
-                             bool physical_sos_still_pressed)
-{
-    if (state == NULL) {
-        return;
-    }
-
-    if (active) {
-        state->remote_sos_active = true;
-        return;
-    }
-
-    /* Remote SET_SOS(0) resets remote SOS and clears physical latch once button is released.
-     * 远程复位 SET_SOS(0) 会清除远程 SOS 标志，并在物理按键松开后同步清除本地锁存。 */
-    state->remote_sos_active = false;
-    if (!physical_sos_still_pressed) {
-        state->physical_sos_latched = false;
-    }
+    state->remote_sos_active = active;
 }
 
 void IIR_Safety_SetLedBeepOverride(IIR_SafetyState *state, uint8_t mode, bool beep_enable)
@@ -96,18 +58,13 @@ IIR_SafetyDecision IIR_Safety_Evaluate(const IIR_SafetyState *state,
         return dec;
     }
 
-    const bool pe4_estop = !inputs->hw_enable_pin_high;
-    const bool sos_active = state->physical_sos_latched ||
-                            state->remote_sos_active ||
-                            inputs->physical_sos_pressed;
+    const bool sos_active = state->remote_sos_active;
     const bool undervolt = (inputs->battery_mv < state->undervolt_mv);
 
     const bool uart_timeout = inputs->uart_timed_out;
 
     uint8_t stop_mask = (uint8_t)IIR_SAFETY_STOP_NONE;
-    if (pe4_estop) {
-        stop_mask |= (uint8_t)IIR_SAFETY_STOP_PE4_ESTOP;
-    }
+
     if (sos_active) {
         stop_mask |= (uint8_t)IIR_SAFETY_STOP_SOS;
     }
@@ -126,15 +83,13 @@ IIR_SafetyDecision IIR_Safety_Evaluate(const IIR_SafetyState *state,
     dec.sos_active = sos_active;
     dec.allow_motor_output = (stop_mask == (uint8_t)IIR_SAFETY_STOP_NONE);
 
-    /* Encode protocol_v3_ext safety_flags bitmask (bit0=SOS, bit1=PE4, bit2=UART, bit3=UV; bit4=D50A reserved=0).
-     * 按照 protocol_v3_ext 契约编码 safety_flags 字段，供 11 字节扩展遥测帧上报（bit4=D50A 保留恒 0）。 */
+    /* Encode protocol_v3_ext safety_flags bitmask (bit0=SOS, bit2=UART, bit3=UV; bit1=PE4 and bit4=D50A reserved=0).
+     * 按照 protocol_v3_ext 契约编码 safety_flags 字段，供 11 字节扩展遥测帧上报（bit1=PE4、bit4=D50A 保留恒 0）。 */
     uint8_t flags = 0u;
     if (sos_active) {
         flags |= (1u << 0);
     }
-    if (pe4_estop) {
-        flags |= (1u << 1);
-    }
+
     if (uart_timeout) {
         flags |= (1u << 2);
     }
@@ -162,9 +117,9 @@ IIR_SafetyDecision IIR_Safety_Evaluate(const IIR_SafetyState *state,
         return dec;
     }
 
-    /* Priority 2: Hardware faults (PE4 E-stop, undervoltage) warn yellow.
-     * 次高优先级：硬件故障（PE4 急停、严重欠压）常亮/指示黄色告警。 */
-    if (pe4_estop || undervolt) {
+    /* Priority 2: Battery undervoltage warns yellow.
+     * 次高优先级：电池严重欠压常亮/指示黄色告警。 */
+    if (undervolt) {
         dec.rgb_mode = IIR_RGB_MODE_WARN_YELLOW;
         dec.rgb_red = true;
         dec.rgb_green = true;
@@ -266,7 +221,7 @@ uint8_t IIR_Safety_CheckEnterIsp(const IIR_SafetyState *state,
         }
     }
 
-    if (state->physical_sos_latched || state->remote_sos_active || inputs->sos_active) {
+    if (state->remote_sos_active || inputs->sos_active) {
         reason |= (uint8_t)IIR_ISP_REJECT_SOS_ACTIVE;
     }
 

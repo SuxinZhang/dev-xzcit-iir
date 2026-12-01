@@ -33,14 +33,7 @@ extern "C" {
  */
 bool BSP_Motor_Init(TIM_HandleTypeDef *htim_pwm, int16_t max_pwm);
 
-/**
- * @brief Read hardware emergency-stop / enable switch state on PE4.
- *        读取 PE4 硬件急停/使能开关状态。
- *
- * @return true when PE4 is HIGH (run enabled); false when PE4 is LOW (E-stop active).
- *         PE4 为高电平时返回 true（允许运行）；低电平时返回 false（急停触发）。
- */
-bool BSP_Motor_IsHwEnabled(void);
+
 
 /**
  * @brief Read actual TIM8 compare registers remapped to wheel order A/B/C/D.
