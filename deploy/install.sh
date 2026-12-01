@@ -21,6 +21,11 @@ fi
 unit_dir="$HOME/.config/systemd/user"
 if [ "${IIR_STRICT_FRESH_INSTALL:-0}" = "1" ]; then
     for unit in "$IIR_DEPLOY_DIR"/systemd/*; do
+        # Skip the sudo-only system unit; it is not installed into the user dir.
+        # 跳过仅需 sudo 安装的系统级单元；它不会装进用户单元目录。
+        if [ "$(basename "$unit")" = "iir-rknpu-dbgperm.service" ]; then
+            continue
+        fi
         test ! -e "$unit_dir/$(basename "$unit")" || {
             printf 'Unit exists: %s\n' "$unit" >&2
             printf 'Repair Python dependencies without reinstalling units: %s\n' \
@@ -65,6 +70,12 @@ bash "$IIR_DEPLOY_DIR/install-keywords.sh" "$IIR_DEPLOY_DIR/kws/keywords.txt" "$
 install -D -m 0644 "$IIR_DEPLOY_DIR/pulse-client.conf" "$HOME/.config/pulse/client.conf"
 mkdir -p "$unit_dir"
 for unit in "$IIR_DEPLOY_DIR"/systemd/*; do
+    # iir-rknpu-dbgperm.service is a system-level unit (needs sudo; see its header);
+    # do not copy it into the user unit directory.
+    # iir-rknpu-dbgperm.service 是系统级单元（需 sudo，见其文件头），不复制到用户单元目录。
+    if [ "$(basename "$unit")" = "iir-rknpu-dbgperm.service" ]; then
+        continue
+    fi
     cp -n "$unit" "$unit_dir/"
 done
 systemctl --user daemon-reload

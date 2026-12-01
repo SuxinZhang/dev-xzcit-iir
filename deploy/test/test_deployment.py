@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -766,6 +767,55 @@ with patch('urllib.request.urlopen', lambda req, timeout=0.5: io.BytesIO(json.du
             self.assertIn('backend:=passthrough', res.stdout)
             self.assertNotIn('model_file:=', res.stdout)
             self.assertNotIn('allow_labels:=', res.stdout)
+
+    def test_port_map_caddy_and_service_defaults_are_consistent(self):
+        """Caddyfile, PORT_MAP.md and per-service default ports stay in sync.
+        Caddyfile、PORT_MAP.md 与各服务默认端口三方保持一致。
+        """
+        caddy = (DEPLOY / 'Caddyfile').read_text(encoding='utf-8')
+        port_map = (DEPLOY / 'PORT_MAP.md').read_text(encoding='utf-8')
+        root = DEPLOY.parent
+
+        caddy_ports = {
+            int(port) for port in
+            re.findall(r'reverse_proxy 127\.0\.0\.1:(\d+)', caddy)
+        }
+        self.assertEqual(caddy_ports, {8088, 8089, 8090, 8889})
+
+        main_rs = (root / 'Master/Web-Next/src/main.rs').read_text(encoding='utf-8')
+        web_default = int(re.search(r'const DEFAULT_PORT: u16 = (\d+);', main_rs).group(1))
+        gateway_src = (root / 'Master/Gateway/app/settings.py').read_text(encoding='utf-8')
+        gateway_default = int(re.search(r'port: int = (\d+)', gateway_src).group(1))
+        ota_src = (root / 'Master/OTA/app/settings.py').read_text(encoding='utf-8')
+        ota_default = int(re.search(r'port: int = (\d+)', ota_src).group(1))
+        mediamtx_src = (DEPLOY / 'mediamtx/render.py').read_text(encoding='utf-8')
+        webrtc_default = int(
+            re.search(r"'webrtcAddress': '127\.0\.0\.1:(\d+)'", mediamtx_src).group(1))
+
+        self.assertEqual(web_default, 8088)
+        self.assertEqual(gateway_default, 8089)
+        self.assertEqual(ota_default, 8090)
+        self.assertEqual(webrtc_default, 8889)
+
+        # Every Caddy upstream port must be documented, plus loopback-only
+        # audio (8095) and MediaMTX RTSP (8554).
+        # 每个 Caddy 上游端口都必须记录在案，另需覆盖仅回环的音频端口与 RTSP 端口。
+        for port in (8088, 8089, 8090, 8889, 8095, 8554):
+            self.assertIn(f'127.0.0.1:{port}', port_map)
+
+        # OTA Agent and media proxy routes must be documented in both files.
+        # OTA Agent 与媒体代理路由必须在两个文件中都显式记录。
+        for token in ('/api/ota/*', '/ws/ota/*', '/media/*'):
+            self.assertIn(token, caddy)
+            self.assertIn(token, port_map)
+
+        # No broken table rows: every non-separator row has four non-empty cells.
+        # 表格不得断行：每个非分隔行必须有 4 个非空单元格。
+        rows = [line for line in port_map.splitlines()
+                if line.startswith('|') and '---' not in line]
+        for row in rows:
+            cells = [cell.strip() for cell in row.strip().strip('|').split('|')]
+            self.assertEqual(len(cells), 4, f'PORT_MAP row has {len(cells)} cells: {row}')
 
 
 if __name__ == '__main__':
