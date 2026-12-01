@@ -141,6 +141,12 @@ const INSPECTION_JS: &str = include_str!("../web/js/inspection.js");
 // WP6 OTA 管理页面资源。
 const OTA_CSS: &str = include_str!("../web/styles/ota.css");
 const OTA_JS: &str = include_str!("../web/js/ota.js");
+// Web-Next feature-domain frontend modules (zero-build, IIFE + C50C.App.*).
+// Web-Next 功能域前端模块（零构建，IIFE + C50C.App.*）。
+const APP_TELEOP_JS: &str = include_str!("../web/js/app-teleop.js");
+const APP_NAV_MAP_JS: &str = include_str!("../web/js/app-nav-map.js");
+const APP_AUDIO_JS: &str = include_str!("../web/js/app-audio.js");
+const APP_STATUS_JS: &str = include_str!("../web/js/app-status.js");
 
 const NO_STORE: &str = "no-store";
 
@@ -389,6 +395,22 @@ async fn main() {
         .route(
             "/js/ota.js",
             get(|| async { static_asset(OTA_JS, JS_TYPE) }),
+        )
+        .route(
+            "/js/app-teleop.js",
+            get(|| async { static_asset(APP_TELEOP_JS, JS_TYPE) }),
+        )
+        .route(
+            "/js/app-nav-map.js",
+            get(|| async { static_asset(APP_NAV_MAP_JS, JS_TYPE) }),
+        )
+        .route(
+            "/js/app-audio.js",
+            get(|| async { static_asset(APP_AUDIO_JS, JS_TYPE) }),
+        )
+        .route(
+            "/js/app-status.js",
+            get(|| async { static_asset(APP_STATUS_JS, JS_TYPE) }),
         )
         .route(
             "/fonts/HarmonyOSSansSC-Regular.woff2",
