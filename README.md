@@ -18,8 +18,12 @@
 | `Master/Web-Next/` | Rust axum Web 服务（:8088）：ros / audio / mic / speaker / safety |
 | `Master/Gateway/` | Python 巡检 Gateway（:8089） |
 | `Master/OTA/` | OTA 代理：STM32 ISP 刷写（stm32flash）、整机/模型更新、interlocks 回滚门控 |
-| `deploy/` | systemd 单元（`iir.target` 编排 15 个服务）、Caddy HTTPS、安装与运维脚本 |
-| `tests/` | 固件逻辑 pytest 单元测试 |
+| `Master/iir_common/` | Gateway/OTA 共享的轻依赖公共模块（管理员 Bearer 鉴权 `auth.py` 等） |
+| `deploy/` | systemd 单元（`iir.target` 以 Requires 编排核心服务、Wants 编排外设服务）、Caddy HTTPS、安装与运维脚本、环境变量权威清单 `ENV_SCHEMA.md` |
+| `scripts/` | 门禁与工具脚本：`check_encoding.py`、`check_architecture.py`（R1–R6 架构门禁）、`build_ota_package.py` |
+| `tests/` | 门禁负向测试（`test_check_architecture.py`）与固件逻辑 pytest 单元测试 |
+
+> 遗留 `Master/Web`、`Master/ROS/ros2_ws/src/iir_navigation_vision` 已于 Wave 1 退役（见 ADR-001）；本表不再列其现役描述。
 
 > 注：实车电机驱动为 **PWM + INA/INB 驱动板**；D50A RS485 监控通路为预留未启用（`App/tasks/app_tasks.c` 中 `d50a_alarm_mask` 固定 0，`Drivers/BSP/d50a_rs485/` 仅保留驱动）。
 

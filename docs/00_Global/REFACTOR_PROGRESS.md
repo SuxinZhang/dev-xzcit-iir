@@ -11,8 +11,8 @@
 | Wave 1 | systemd 归一、单目导航退役与遗留 Web 退役 | 已完成 | 5 个 commit（4 个重构 + 1 个测试对齐）；已合入 `main` `fe35bb6` |
 | Wave 2 | ROS 2 核心包深度模块治理 | 已完成 | 2 个重构 commit + 文档；双 arbiter 去重、节点纯逻辑拆分；已合入 `main` `79bcf7c` |
 | Wave 3 | Master/Web-Next 深度模块拆解与基线修绿 | 已完成 | 5 个 commit（`b6bf2a8`…`39072ec`）；ros.rs 7 子模块、结构化日志、app.js 4 域拆分；已合入 `main` `39072ec` |
-| Wave 4 | Gateway/OTA 边界收口、Bridge 去重与配置 SSOT | 已完成（待确认合入） | 4 个 commit；鉴权归一+浅封装清理、bridge QoS 去重、ENV_SCHEMA+ADR-002 |
-| Wave 5 | 文档 / CI 收口与发布校验 | 待执行 | 待定 |
+| Wave 4 | Gateway/OTA 边界收口、Bridge 去重与配置 SSOT | 已完成 | 4 个 commit（`ff40e95`…`b14b2bf`）；鉴权归一+浅封装清理、bridge QoS 去重、ENV_SCHEMA+ADR-002；已合入 `main` `b14b2bf` |
+| Wave 5 | arch-check 机器强制架构门禁合闸 | 已完成（arch-check 合闸；待合入） | 2 个 commit；6 类门禁 R1–R6 + 23 例负向单测 + CI 接入；本轮架构降熵治理收官 |
 
 ## Wave 0 — 测试基线清零、实验脚本清理与架构决策建档（已完成）
 
@@ -151,7 +151,7 @@
 - [ ] 合并 `main` 前人工确认（本波次完成后暂停，等待确认）
 - 备注：本环境无 GUI，前端浏览器交互冒烟未执行，建议上机复核；`app.js` shell 605 行略高于 520 目标（保留跨域 util 与单页认证流，属合理保留）。
 
-## Wave 4 — Gateway/OTA 边界收口、Bridge 去重与配置 SSOT（已完成，待确认合入）
+## Wave 4 — Gateway/OTA 边界收口、Bridge 去重与配置 SSOT（已完成）
 
 **范围**：收口 `Master/Gateway` 与 `Master/OTA` 职责边界并统一管理员鉴权、按 Deletion Test 清理浅封装；消除 `ros_bridge_shim.py` 与 `opi_robot` 重复的 QoS 解析；建立环境变量权威清单（`deploy/ENV_SCHEMA.md`）与 ADR-002 Gateway 边界评估。严守对外路由/JSON 契约、systemd 解耦、`run-bridge.sh` 与 `/opt/iir/current` 路径、UTF-8 无 BOM+LF、注释先英后中。
 
@@ -161,6 +161,8 @@
 - `a7d8c9a refactor(w4): deduplicate ros_bridge_shim parsing and clarify bridge module boundaries`
 - `074e984 docs(w4): add ENV_SCHEMA authority index and ADR-002 Gateway boundary assessment`
 - `docs(w4): update refactor progress after Wave 4 completion`（本次文档提交）
+
+**合入与推送**：`refactor/w4-gateway-ota-bridge` 四提交（`ff40e95`/`a7d8c9a`/`074e984`/`b14b2bf`）经 `--ff-only` 快进合入 `main` 并推送（`39072ec..b14b2bf`，`origin/main=b14b2bf`）；本地 `dev` 对齐；已清理 `../wt-refactor-w4` 与本地分支。
 
 **改动摘要**
 
@@ -184,14 +186,56 @@
 - [x] 管理员鉴权归一且有测试覆盖（401/`WWW-Authenticate`/fail-closed）
 - [x] `ros_bridge_shim` QoS 去重、诊断解析受控保留、部署边界不断裂
 - [x] `ENV_SCHEMA` 与 `ADR-002` 落地
+- [x] 合并 `main` 前人工确认（已合入 `b14b2bf`）
+
+## Wave 5 — arch-check 机器强制架构门禁合闸（已完成，arch-check 合闸；待合入 main）
+
+**范围**：以可执行静态门禁把前四个波次确立的架构约束固化为 CI 红灯棘轮——退役体系禁止复活、测试卫生、日志纪律、模块边界与体量棘轮、环境变量前缀防扩散、独立服务边界；并完成收官文档收口。不改运行时业务行为。
+
+**产出（基于 `main` `b14b2bf` 的隔离工作树 `../wt-refactor-w5`，分支 `refactor/w5-arch-gates`）**
+
+- `6b282ac ci(w5): add enforceable architecture gate script, negative tests, and CI integration`
+- `docs(w5): finalize refactor progress summary and sync README architecture map`（本次文档提交）
+
+**6 类门禁（`scripts/check_architecture.py`，纯标准库、只读、<5s、退出码 0/1/2 + `--json`）**
+
+| 规则 | 对象 | 判定/阈值 | 白名单/豁免 |
+| --- | --- | --- | --- |
+| R1 | 退役体系复活 | 6 条退役路径/glob 不得存在 | 以 `git ls-files` 为权威源；未跟踪 `__pycache__` 不误报；无 Git 回退文件树 |
+| R2 | 测试卫生 | `deploy/test/` 仅 `test_*.py`/`conftest.py`；测试文件禁 `/home/`、`robot-task-worktrees`；`ros2-test-baseline.txt` 有效行=0 | `/opt/iir`、`tmp_path` 不判 |
+| R3 | 日志纪律 | Rust 生产禁裸 `eprintln!`/`println!`；Python 生产禁裸 `print(` | 排除 `#[cfg(test)]`、`logging.rs`；`opi_robot/scripts/`、`asr.py` |
+| R4 | 边界+体量棘轮 | `iir_common` 禁 import Gateway/OTA；`ros/*.rs`(不含 `tests.rs`) 与 `web/js/*.js` ≤800 行 | 当前最大 696/711，全部通过 |
+| R5 | 环境变量前缀 | 新增 `OPI_*`/`WEB_*` 访问须入白名单，否则用 `IIR_*` | 封闭 21 项存量白名单（含 `TODO(converge-to-IIR)` 4 项） |
+| R6 | 独立服务边界 | `iir.target` `Requires=` 不含 `iir-ota-agent.service`、`Wants=` 含 `iir-chassis.service` | 续行合并 + 注释剔除 |
+
+**全量收官验证**
+
+- `python3 scripts/check_architecture.py`：exit 0，R1–R6 hits 全 0，`source=git`（零误报）
+- `pytest tests/test_check_architecture.py`：**23 passed**（22 例负向/反误报矩阵 + 干净骨架 + 真实仓库直跑），无 skip/xfail
+- `scripts/check_encoding.py`：全仓通过（UTF-8 无 BOM + LF，472 文件）
+- `pytest Master/Gateway/tests`（39）/ `Master/OTA/tests`（120）/ `deploy/test`（48 + 1 skip）
+- `Master/Web-Next`：`cargo fmt --check` 通过、`cargo test` 65 passed/0 failed、`node --check` 14 JS 通过、`web/test/*.cjs` 3 套通过
+- 红线：7 个 CI Job 名/`on`/`permissions`/`concurrency` 零改动，仅追加 3 步；变更面仅 5 文件（脚本/测试/CI/两文档）
+
+**验收标准**
+
+- [x] 6 类门禁真实仓库零误报（R1–R6 hits=0），注入违规精准拦截（exit≠0）
+- [x] 负向单测 23 例全通过，无 xfail/skip
+- [x] CI 追加到 `encoding-check`，既有 7 Job 零破坏
+- [x] 文档收口（进度总表 + README 结构同步）
 - [ ] 合并 `main` 前人工确认（本波完成后暂停，等待确认）
 
-## Wave 5 — 文档 / CI 收口与发布校验（待执行）
+## Wave 0–5 累计成果总表
 
-**范围**：文档去重、CI 精简与加固、发布前全量校验。
+| 波次 | 主题 | 提交区间 | 关键删减/新增 | 验收 |
+| --- | --- | --- | --- | --- |
+| Wave 0 | 测试基线清零/实验清理/ADR-001 | `e5842fa` | 存量测试失败清零、ADR-001 | 已完成 |
+| Wave 1 | systemd 归一/单目导航退役/遗留 Web 退役 | `fe35bb6` | 5 commit，退役旧体系 | 已完成 |
+| Wave 2 | ROS 2 核心包深度模块治理 | `79bcf7c` | 2 commit，双 arbiter 去重、节点纯逻辑拆分 | 已完成 |
+| Wave 3 | Master/Web-Next 深度模块拆解与基线修绿 | `b6bf2a8`…`39072ec` | ros.rs→7 子模块、结构化日志、app.js→4 域 | 已完成 |
+| Wave 4 | Gateway/OTA 边界收口/Bridge 去重/配置 SSOT | `ff40e95`…`b14b2bf` | 删 2 浅封装、新增 iir_common、ENV_SCHEMA、ADR-002 | 已完成 |
+| Wave 5 | arch-check 机器强制架构门禁合闸 | `6b282ac`…（本次） | 6 类门禁 + 23 负向单测 + CI 合闸 | 已完成（待合入） |
 
-**验收标准（草案，待细化）**
+## 收官结论
 
-- `docs/` 无重复文档，交叉引用有效
-- CI 六个 job 全绿，`ros2-test-baseline.txt` 维持 0 条豁免
-- 发布/回退手册与 ADR 归档完整
+本轮 6 波次系统性架构降熵治理完成：从测试基线（Wave 0）、体系退役（Wave 1）、ROS 核心治理（Wave 2）、Web-Next 深拆（Wave 3）、服务边界与配置 SSOT（Wave 4），到以 `scripts/check_architecture.py` 把上述约束固化为 CI 红灯棘轮（Wave 5）。架构约束自此由机器强制守护：退役体系不得复活、测试保持卫生、日志统一、模块边界与体量受控、环境变量前缀收敛、独立服务边界不被破坏。**本轮治理收官。**
