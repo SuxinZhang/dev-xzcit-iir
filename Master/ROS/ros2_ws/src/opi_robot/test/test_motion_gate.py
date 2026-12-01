@@ -344,6 +344,29 @@ def test_ultrasonic_long_gap_latches_until_rearmed():
     assert safety(node)['allowed'] is True
 
 
+def test_ultrasonic_stable_recovery_restores_permission_and_logs_once():
+    node = make_node()
+    feed(node, us=0.8)
+    node.get_clock().advance(0.55)
+    feed(node, us=None)
+    node.decide()
+    assert safety(node)['ultrasonic']['fault_reason'] == 'stale'
+
+    for _ in range(17):
+        feed(node, us=0.8)
+        node.decide()
+    assert safety(node)['allowed'] is True
+    feed(node, us=0.8)
+    node.decide()
+    prefix = 'ultrasonic_stale_recovered '
+    events = [json.loads(text[len(prefix):])
+              for level, text in node.get_logger().lines
+              if level == 'info' and text.startswith(prefix)]
+    assert len(events) == 1
+    assert events[0]['frames'] >= 10 and events[0]['duration_s'] >= 1.5
+    assert events[0]['range_m'] == 0.8
+
+
 def test_ultrasonic_near_stop_remains_during_tolerated_gap():
     node = make_node()
     feed(node, us=node.us_stop_d * 0.5)

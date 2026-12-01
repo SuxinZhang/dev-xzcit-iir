@@ -403,19 +403,13 @@ class FusionNode(Node):
         self.last_image_time = self.now_s()
 
     def on_ultrasonic(self, msg):
-        """前置 HC-SR04 距离回调（sensor_msgs/Range）。
-
-        发布端约定（``c50c_uart3/uart3_node.py:_publish_ultrasonic``）：
-        0xFFFF 无回波/数据陈旧映射为 ``range = max_range``。2026-11-17 起
-        ``>= us_max_range`` 的读数与 NaN/inf/0/负数一样判无效 → 停车
-        （fail-closed），恢复需 ``rearm()``。见
-        ``safety_state.UltrasonicGate.feed``。
+        """Feed front HC-SR04 ranges and log successful stale recovery.
+        传入前置 HC-SR04 测距，并在超时锁存解除时记录日志。
         """
-        try:
-            r = float(msg.range)
-        except (TypeError, ValueError):
-            return
-        self.us_gate.feed(r, self.now_s())
+        recovery = self.us_gate.feed(msg.range, self.now_s())
+        if recovery is not None:
+            self.get_logger().info('ultrasonic_stale_recovered ' +
+                                   json.dumps(recovery, separators=(',', ':')))
 
     def on_ultrasonic_rearm(self, msg):
         """"重新启动超声波"：只接受显式 True，清除无效锁（需人明确动作）。"""
