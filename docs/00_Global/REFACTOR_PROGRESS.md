@@ -12,7 +12,8 @@
 | Wave 2 | ROS 2 核心包深度模块治理 | 已完成 | 2 个重构 commit + 文档；双 arbiter 去重、节点纯逻辑拆分；已合入 `main` `79bcf7c` |
 | Wave 3 | Master/Web-Next 深度模块拆解与基线修绿 | 已完成 | 5 个 commit（`b6bf2a8`…`39072ec`）；ros.rs 7 子模块、结构化日志、app.js 4 域拆分；已合入 `main` `39072ec` |
 | Wave 4 | Gateway/OTA 边界收口、Bridge 去重与配置 SSOT | 已完成 | 4 个 commit（`ff40e95`…`b14b2bf`）；鉴权归一+浅封装清理、bridge QoS 去重、ENV_SCHEMA+ADR-002；已合入 `main` `b14b2bf` |
-| Wave 5 | arch-check 机器强制架构门禁合闸 | 已完成（arch-check 合闸；待合入） | 2 个 commit；6 类门禁 R1–R6 + 23 例负向单测 + CI 接入；本轮架构降熵治理收官 |
+| Wave 5 | arch-check 机器强制架构门禁合闸 | 已完成 | 2 个 commit（`6b282ac`…`28e65a9`）；6 类门禁 R1–R6 + 23 例负向单测 + CI 接入；已合入 `main` `28e65a9` |
+| Wave 6 | 清除不存在的物理外设死代码（D50A/物理急停/物理 SOS） | 已完成（待确认合入） | 3 个 commit；删 D50A/PE4/PE5 死代码，软件安全零降级，协议 reserved 兼容 |
 
 ## Wave 0 — 测试基线清零、实验脚本清理与架构决策建档（已完成）
 
@@ -225,7 +226,29 @@
 - [x] 文档收口（进度总表 + README 结构同步）
 - [ ] 合并 `main` 前人工确认（本波完成后暂停，等待确认）
 
-## Wave 0–5 累计成果总表
+## Wave 6 — 清除不存在的物理外设死代码（D50A / 物理急停 / 物理 SOS）（已完成，待确认合入）
+
+**范围**：删除实车不存在的物理外设死代码——D50A RS485 监控驱动与轮询、物理急停 GPIO（PE4）、物理 SOS 按键（PE5）；完整保留软件急停（Web/ROS SET_SOS）、USART3 通信超时保护、电池欠压（UV）门控、上位机锁停；保持 protocol_v3 50 字节线协议兼容（D50A/SOS 占位改 reserved 恒 0）。
+
+**产出（基于 `main` `28e65a9` 的隔离工作树 `../wt-refactor-w6`，分支 `refactor/w6-retire-phantom-peripherals`）**
+
+- `4ff8727 refactor(w6): remove non-existent D50A RS485 driver and dead polling code`
+- `3f91572 refactor(w6): remove dead physical E-stop GPIO and physical SOS button logic`
+- `ci(w6): guard retired D50A path in arch-check and update progress docs`（本次文档提交）
+
+**改动摘要**：删除 `Drivers/BSP/{d50a_rs485,sos_button}` 两驱动目录；移除 D50A（USART2/PD5/PD6/`huart2_d50a`/`IIR_D50A_*`/`d50a_fault`）与 PE4（`IIR_EN`/`BSP_Motor_IsHwEnabled`/`hw_enable_pin_high`）、PE5（`IIR_SOS`/`EXTI9_5`/`BSP_Sos_*`/`physical_sos_*`）相关初始化/中断/去抖/安全输入/判定；`IIR_Safety_SetRemoteSos` 收敛为 `(state, active)`；上位机仅 `protocol_v3_ext.py` 文案改 reserved。`scripts/check_architecture.py` R1 新增 `Drivers/BSP/d50a_rs485` 退役路径 + 1 条负向单测。
+
+**物理 vs 软件安全边界（结论）**：物理 PE4/PE5/D50A 均为实车不存在的死外设，已删除；软件急停（remote SOS→stop_flag bit1 / safety_flags bit0）、UART 500ms 超时（bit2）、UV（bit3）、HOST（bit5）**零降级完整保留**（`test_safety_and_wp2` 保留断言为证）。50B 主帧 stop_flag bit0(PE4)/bit4(D50A) 恒 0、bit1 SOS 由软件驱动；11B 扩展帧 byte[8] reserved 恒 0；字节偏移/BCC/帧尾零变化，`test_protocol_interop` 全绿。
+
+**验收标准**
+
+- [x] D50A/PE4/PE5 死代码删除，软件急停/超时/UV/HOST 零降级
+- [x] 50 字节协议全栈兼容（偏移/BCC/帧尾零变化）
+- [x] `motor_control.c`/`diff_kinematics.c`/`C50C_HAL.ioc` 零改动、未重生成 Core
+- [x] host-test 全绿、STM32 交叉编译生成 .elf/.hex/.bin、arch/encoding 通过
+- [ ] 合并 `main` 前人工确认（本波完成后暂停，等待确认）
+
+## Wave 0–6 累计成果总表
 
 | 波次 | 主题 | 提交区间 | 关键删减/新增 | 验收 |
 | --- | --- | --- | --- | --- |
@@ -238,4 +261,4 @@
 
 ## 收官结论
 
-本轮 6 波次系统性架构降熵治理完成：从测试基线（Wave 0）、体系退役（Wave 1）、ROS 核心治理（Wave 2）、Web-Next 深拆（Wave 3）、服务边界与配置 SSOT（Wave 4），到以 `scripts/check_architecture.py` 把上述约束固化为 CI 红灯棘轮（Wave 5）。架构约束自此由机器强制守护：退役体系不得复活、测试保持卫生、日志统一、模块边界与体量受控、环境变量前缀收敛、独立服务边界不被破坏。**本轮治理收官。**
+本轮 7 波次系统性架构降熵治理完成：从测试基线（Wave 0）、体系退役（Wave 1）、ROS 核心治理（Wave 2）、Web-Next 深拆（Wave 3）、服务边界与配置 SSOT（Wave 4）、以 `scripts/check_architecture.py` 把约束固化为 CI 红灯棘轮（Wave 5），到清除实车不存在的 D50A/物理急停/物理 SOS 死外设（Wave 6，软件安全零降级、50 字节协议 reserved 兼容）。架构约束自此由机器强制守护：退役体系不得复活、测试保持卫生、日志统一、模块边界与体量受控、环境变量前缀收敛、独立服务边界不被破坏，外设与软件安全边界清晰。**本轮治理收官。**

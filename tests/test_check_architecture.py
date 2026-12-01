@@ -101,6 +101,13 @@ def test_r1_retired_dir_resurrected(tmp_path: Path) -> None:
     _assert_hit(run_gate(root), "R1")
 
 
+def test_r1_retired_d50a_dir_resurrected(tmp_path: Path) -> None:
+    root = make_repo(tmp_path)
+    # Runtime concatenation avoids the test file being scanned as a retired path itself.
+    inject(root, "Drivers/BSP/" + "d50a_rs485/bsp_d50a.c", "x\n")
+    _assert_hit(run_gate(root), "R1")
+
+
 def test_r1_retired_glob_service(tmp_path: Path) -> None:
     root = make_repo(tmp_path)
     inject(root, "Master/Web-Next/deploy/c50c-web.service", "[Unit]\n")

@@ -25,7 +25,7 @@
 
 > 遗留 `Master/Web`、`Master/ROS/ros2_ws/src/iir_navigation_vision` 已于 Wave 1 退役（见 ADR-001）；本表不再列其现役描述。
 
-> 注：实车电机驱动为 **PWM + INA/INB 驱动板**；D50A RS485 监控通路为预留未启用（`App/tasks/app_tasks.c` 中 `d50a_alarm_mask` 固定 0，`Drivers/BSP/d50a_rs485/` 仅保留驱动）。
+> 注：实车电机驱动为 **PWM + INA/INB 驱动板**；D50A RS485 监控已退役（驱动目录 `Drivers/BSP/d50a_rs485/` 已删除，扩展帧 `byte[8]` 保留为 reserved 恒 0 以保持 50 字节线协议兼容）。
 
 ## 数据链路
 
