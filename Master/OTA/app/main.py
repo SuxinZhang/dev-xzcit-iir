@@ -13,7 +13,7 @@ import asyncio
 import json
 import logging
 import shutil
-import secrets
+
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -21,6 +21,8 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
+
+from iir_common.auth import verify_admin_bearer
 
 from .runtime import build_backends, build_version_verifier, VersionVerificationError
 from .telemetry import GatewayStateReader, TelemetryError
@@ -117,9 +119,7 @@ def create_app(settings: Settings | None = None, *,
         """Verify the admin Bearer token without requiring a separate role header.
         仅校验管理员 Bearer 令牌，不再要求前端额外伪造或区分角色头。
         """
-        if authorization is None or not authorization.startswith('Bearer ') or not secrets.compare_digest(
-                authorization[7:].encode(), settings.admin_token.encode()):
-            raise HTTPException(status_code=401, detail='OTA_ADMIN_AUTH_REQUIRED', headers={'WWW-Authenticate': 'Bearer'})
+        verify_admin_bearer(authorization, settings.admin_token, detail='OTA_ADMIN_AUTH_REQUIRED')
 
     async def current_inputs():
         try:

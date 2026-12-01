@@ -17,4 +17,8 @@ set +u
 source "$IIR_ROS_SETUP"
 source "$IIR_ROS_WS_SETUP"
 set -u
+# Make the shared iir_common package importable; set after sourcing ROS so the
+# ROS setup scripts cannot drop it from PYTHONPATH.
+# 让共享的 iir_common 包可被导入；置于 source ROS 之后，避免被 ROS 环境覆盖。
+export PYTHONPATH="$root/Master:${PYTHONPATH:-}"
 exec "$IIR_PYTHON" -m app

@@ -2,6 +2,15 @@
 set -euo pipefail
 : "${IIR_DEPLOY_DIR:?}" "${IIR_PYTHON:?}" "${IIR_MEDIAMTX_BIN:?}" "${IIR_KWS_KEYWORDS:?}"
 root=$(cd "$IIR_DEPLOY_DIR/.." && pwd)
+# Ensure the shared iir_common package ships with the deployed tree; both Gateway
+# and OTA import it via PYTHONPATH=$root/Master. Fail fast if the release bundle
+# omitted it, to avoid a runtime ModuleNotFoundError on the board.
+# 确认共享 iir_common 随部署树一并发布；Gateway 与 OTA 经 PYTHONPATH=$root/Master
+# 导入它。若发布包遗漏则立即失败，避免板端运行期 ModuleNotFoundError。
+if [ ! -d "$root/Master/iir_common" ]; then
+    printf 'Error: %s/Master/iir_common is missing from the deployment tree\n' "$root" >&2
+    exit 1
+fi
 target_user="${USER:-$(id -un)}"
 iir_root="${IIR_OTA_ROOT:-/opt/iir}"
 # Verify write permission on /opt/iir (or IIR_OTA_ROOT) so OTA release/model symlinks can switch atomically.

@@ -9,4 +9,7 @@ set -euo pipefail
 : "${IIR_DEPLOY_DIR:?}" "${IIR_PYTHON:?}"
 root=$(cd "$IIR_DEPLOY_DIR/.." && pwd)
 cd "$root/Master/OTA"
+# Make the shared iir_common package importable.
+# 让共享的 iir_common 包可被导入。
+export PYTHONPATH="$root/Master:${PYTHONPATH:-}"
 exec "$IIR_PYTHON" -m app

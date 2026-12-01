@@ -30,7 +30,7 @@ jobs:
         run: python3 scripts/check_encoding.py
       - name: Compile-check all Python sources
         run: |
-          python3 -m compileall -q Master/Gateway Master/OTA \
+          python3 -m compileall -q Master/Gateway Master/OTA Master/iir_common \
             Master/ROS/ros2_ws/src/iir_interaction \
             Master/ROS/ros2_ws/src/iir_vision_rknn deploy scripts tests
 

@@ -8,7 +8,7 @@ import asyncio
 import ipaddress
 import json
 import logging
-import secrets
+
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,6 +16,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket,
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+
+from iir_common.auth import verify_admin_bearer
 
 from .backends import build_backend
 from .history import CaptureHistory
@@ -121,14 +123,7 @@ def create_app(settings: Settings | None = None, backend_factory=None, ota_state
         """Require a valid admin Bearer token on write endpoints (fail closed when unconfigured).
         写接口必须携带有效管理员 Bearer 令牌（未配置令牌时默认失败关闭返回 401）。
         """
-        expected = resolved.admin_token.strip()
-        if not expected or authorization is None or not authorization.startswith('Bearer ') or not secrets.compare_digest(
-                authorization[7:].encode(), expected.encode()):
-            raise HTTPException(
-                status_code=401,
-                detail='ADMIN_AUTH_REQUIRED',
-                headers={'WWW-Authenticate': 'Bearer'},
-            )
+        verify_admin_bearer(authorization, resolved.admin_token.strip(), detail='ADMIN_AUTH_REQUIRED')
 
     @app.get('/internal/ota/state')
     async def ota_state(request: Request):

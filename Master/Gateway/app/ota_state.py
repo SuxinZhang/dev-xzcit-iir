@@ -1,5 +1,13 @@
-"""Collect real ROS telemetry for OTA safety checks.
-收集真实 ROS 遥测数据，用于 OTA 安全检查。
+"""Collect real ROS telemetry for OTA safety checks (read-only OTA boundary).
+收集真实 ROS 遥测数据，用于 OTA 安全检查（OTA 只读边界）。
+
+Boundary: this collector is read-only in the OTA flow — it only keeps in-memory
+snapshots of subscribed ROS telemetry and never writes OTA state, never switches
+``/opt/iir/current``, and never persists OTA job state. The OTA agent
+(``Master/OTA``) is the sole OTA state writer.
+边界：本采集器在 OTA 流程中只读——仅保存订阅到的 ROS 遥测的内存快照，绝不写入
+OTA 状态、绝不切换 ``/opt/iir/current``、绝不持久化 OTA 作业状态。OTA 状态唯一
+写入者为 ``Master/OTA``。
 """
 
 from collections import deque
