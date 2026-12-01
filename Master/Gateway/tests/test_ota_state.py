@@ -413,6 +413,9 @@ def test_bridge_shim_preserves_ota_timestamp_and_reports_nav_ready(monkeypatch):
     rclpy_qos.ReliabilityPolicy = SimpleNamespace(BEST_EFFORT='BE', RELIABLE='REL')
     rclpy_qos.HistoryPolicy = SimpleNamespace(KEEP_LAST='KL')
     rclpy_qos.DurabilityPolicy = SimpleNamespace(VOLATILE='VOL', TRANSIENT_LOCAL='TL')
+    # Allow `from rclpy import qos` used inside opi_robot.qos.
+    # 允许 opi_robot.qos 内部使用的 `from rclpy import qos`。
+    rclpy_mod.qos = rclpy_qos
 
     diag_msg = types.ModuleType('diagnostic_msgs.msg')
     diag_msg.DiagnosticArray = FakeMsg
@@ -452,6 +455,11 @@ def test_bridge_shim_preserves_ota_timestamp_and_reports_nav_ready(monkeypatch):
     for mod_name, mod_obj in stubs.items():
         monkeypatch.setitem(sys.modules, mod_name, mod_obj)
 
+    # Make opi_robot.qos importable for the shim's shared QoS import.
+    # 使垫片共享的 QoS 导入所需的 opi_robot.qos 可被导入。
+    opi_src = Path(__file__).resolve().parents[2] / 'ROS' / 'ros2_ws' / 'src' / 'opi_robot'
+    if str(opi_src) not in sys.path:
+        sys.path.insert(0, str(opi_src))
     shim_path = Path(__file__).resolve().parents[2] / 'Web-Next' / 'deploy' / 'ros_bridge_shim.py'
     spec = importlib.util.spec_from_file_location('test_ros_bridge_shim', shim_path)
     mod = importlib.util.module_from_spec(spec)

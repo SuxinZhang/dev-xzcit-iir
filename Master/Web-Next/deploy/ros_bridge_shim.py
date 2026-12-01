@@ -61,12 +61,7 @@ from urllib.parse import urlparse
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
-from rclpy.qos import (
-    DurabilityPolicy,
-    HistoryPolicy,
-    QoSProfile,
-    ReliabilityPolicy,
-)
+from rclpy.qos import DurabilityPolicy, QoSProfile
 
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
@@ -120,37 +115,29 @@ except ImportError:  # pragma: no cover
     RLOC = None
 
 # ---------------------------------------------------------------------------
-# QoS（照抄 opi_robot/qos.py:16-61，不手写第二套）
+# QoS — reuse the package-wide contract from opi_robot.qos (single source; no
+# second hand-written copy). opi_robot/qos.py has no rclpy import at module top
+# level, so importing it here is safe under the bridge's runtime environment.
+# QoS — 复用 opi_robot.qos 的全包统一约定（单一真源，不再手写第二套）。
+# opi_robot/qos.py 模块顶层不 import rclpy，故在垫片运行环境下导入安全。
 # ---------------------------------------------------------------------------
 
-SENSOR_QOS_SPEC = {
-    'reliability': 'BEST_EFFORT',
-    'history': 'KEEP_LAST',
-    'depth': 10,
-    'durability': 'VOLATILE',
-}
-STATUS_RELIABILITY = 'RELIABLE'
-STATUS_QOS_DEPTH = 10
-
-
-def sensor_qos(depth=None) -> QoSProfile:
-    q = QoSProfile(depth=SENSOR_QOS_SPEC['depth'] if depth is None else int(depth))
-    q.reliability = getattr(ReliabilityPolicy, SENSOR_QOS_SPEC['reliability'])
-    q.history = getattr(HistoryPolicy, SENSOR_QOS_SPEC['history'])
-    q.durability = getattr(DurabilityPolicy, SENSOR_QOS_SPEC['durability'])
-    return q
-
-
-def status_qos(depth=None) -> QoSProfile:
-    q = QoSProfile(depth=STATUS_QOS_DEPTH if depth is None else int(depth))
-    q.reliability = getattr(ReliabilityPolicy, STATUS_RELIABILITY)
-    q.history = HistoryPolicy.KEEP_LAST
-    q.durability = DurabilityPolicy.VOLATILE
-    return q
+from opi_robot.qos import (
+    SENSOR_QOS_SPEC,
+    STATUS_RELIABILITY,
+    STATUS_QOS_DEPTH,
+    sensor_qos,
+    status_qos,
+)
 
 
 def map_qos() -> QoSProfile:
-    """status_qos(1) + TRANSIENT_LOCAL（web_debug.py:1159-1170 硬前提）。"""
+    """status_qos(1) + TRANSIENT_LOCAL（web_debug.py:1159-1170 硬前提）。
+
+    Not provided by opi_robot.qos, so this /map TRANSIENT_LOCAL override stays
+    local to the shim.
+    opi_robot.qos 无对应实现，故 /map 的 TRANSIENT_LOCAL 覆盖仍保留在垫片本地。
+    """
     profile = status_qos(1)
     try:
         profile.durability = DurabilityPolicy.TRANSIENT_LOCAL
@@ -160,7 +147,14 @@ def map_qos() -> QoSProfile:
 
 
 # ---------------------------------------------------------------------------
-# 诊断解析（chassis.py / sensors.py 的逐字移植）
+# Diagnostic parsing (retained locally on purpose).
+# These subscription-side parsers are NOT deduplicated against
+# opi_robot/diagnostic_level: that module is publish-side with stricter level
+# semantics and a different field contract, so replacing these would change the
+# bridge's wire output. Kept local with controlled retention.
+# 诊断解析（本地受控保留）。
+# 这些订阅端解析器刻意不与 opi_robot/diagnostic_level 去重：后者是发布端、level
+# 语义更严且字段契约不同，替换会改变垫片的线上输出。故本地保留、受控维护。
 # ---------------------------------------------------------------------------
 
 # 诊断里可能使用的底盘状态名。任一命中即视为底盘状态源（chassis.py:46）。
