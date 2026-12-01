@@ -10,8 +10,8 @@
 | Wave 0 | 测试基线清零、实验脚本清理与架构决策建档 | 已完成 | 4 个 commit（含返工）、本文件、ADR-001；已合入 `main` `e5842fa` |
 | Wave 1 | systemd 归一、单目导航退役与遗留 Web 退役 | 已完成 | 5 个 commit（4 个重构 + 1 个测试对齐）；已合入 `main` `fe35bb6` |
 | Wave 2 | ROS 2 核心包深度模块治理 | 已完成 | 2 个重构 commit + 文档；双 arbiter 去重、节点纯逻辑拆分；已合入 `main` `79bcf7c` |
-| Wave 3 | Master/Web-Next 深度模块拆解与基线修绿 | 已完成（待确认合入） | 5 个 commit；ros.rs 7 子模块、结构化日志、app.js 4 域拆分 |
-| Wave 4 | 模块去重与配置单一真源 | 待执行 | 待定 |
+| Wave 3 | Master/Web-Next 深度模块拆解与基线修绿 | 已完成 | 5 个 commit（`b6bf2a8`…`39072ec`）；ros.rs 7 子模块、结构化日志、app.js 4 域拆分；已合入 `main` `39072ec` |
+| Wave 4 | Gateway/OTA 边界收口、Bridge 去重与配置 SSOT | 已完成（待确认合入） | 4 个 commit；鉴权归一+浅封装清理、bridge QoS 去重、ENV_SCHEMA+ADR-002 |
 | Wave 5 | 文档 / CI 收口与发布校验 | 待执行 | 待定 |
 
 ## Wave 0 — 测试基线清零、实验脚本清理与架构决策建档（已完成）
@@ -151,14 +151,40 @@
 - [ ] 合并 `main` 前人工确认（本波次完成后暂停，等待确认）
 - 备注：本环境无 GUI，前端浏览器交互冒烟未执行，建议上机复核；`app.js` shell 605 行略高于 520 目标（保留跨域 util 与单页认证流，属合理保留）。
 
-## Wave 4 — 模块去重与配置单一真源（待执行）
+## Wave 4 — Gateway/OTA 边界收口、Bridge 去重与配置 SSOT（已完成，待确认合入）
 
-**范围**：清理重复脚本/配置，建立单一真源（推广本次已合并的 qos 脚本副本模式）。
+**范围**：收口 `Master/Gateway` 与 `Master/OTA` 职责边界并统一管理员鉴权、按 Deletion Test 清理浅封装；消除 `ros_bridge_shim.py` 与 `opi_robot` 重复的 QoS 解析；建立环境变量权威清单（`deploy/ENV_SCHEMA.md`）与 ADR-002 Gateway 边界评估。严守对外路由/JSON 契约、systemd 解耦、`run-bridge.sh` 与 `/opt/iir/current` 路径、UTF-8 无 BOM+LF、注释先英后中。
 
-**验收标准（草案，待细化）**
+**产出（基于 `main` `39072ec` 的隔离工作树 `../wt-refactor-w4`，分支 `refactor/w4-gateway-ota-bridge`）**
 
-- `rg`/`diff` 无重复实现文件
-- 关键配置单一来源，文档指向唯一真源
+- `ff40e95 refactor(w4): tighten Gateway/OTA boundaries, unify auth logic, and remove shallow wrappers`
+- `a7d8c9a refactor(w4): deduplicate ros_bridge_shim parsing and clarify bridge module boundaries`
+- `074e984 docs(w4): add ENV_SCHEMA authority index and ADR-002 Gateway boundary assessment`
+- `docs(w4): update refactor progress after Wave 4 completion`（本次文档提交）
+
+**改动摘要**
+
+- Gateway `ota_state.py` 确认 OTA 只读遥测边界并补注释；删除 OTA `host_updater.py`/`model_updater.py` 两个 7 行浅封装（全仓 0 引用，真实实现在 `backends.py`）；新增 `Master/iir_common/{__init__,auth}.py` 统一管理员 Bearer 鉴权（`secrets.compare_digest` + fail-closed 401 + `WWW-Authenticate`），Gateway/OTA `authorize` 改为调用并保留各自 detail 文案与 OTA 启动期空令牌检查；两服务裸 `print()` 审计 0 目标。iir_common 部署/CI 集成：`run-gateway.sh`/`run-ota-agent.sh` 注入 `PYTHONPATH=$root/Master`，两 `tests/conftest.py` 注入 `Master` 路径，`ci.yml` compileall 增列 `Master/iir_common`，`install.sh` 增 iir_common 存在性 fail-fast 守卫。
+- `ros_bridge_shim.py` 删除本地 QoS（`SENSOR_QOS_SPEC`/`STATUS_*`/`sensor_qos`/`status_qos`）改为 `from opi_robot.qos import ...` 复用单一真源；`map_qos()` 保留本地；诊断解析本地受控保留（订阅/发布端语义不等价）；测试补 `opi_robot` 路径与 `rclpy.qos` 桩。
+- 新增 `deploy/ENV_SCHEMA.md`（环境变量 SSOT）与 `docs/00_Global/ADR-002_GATEWAY_BOUNDARY.md`（倾向保留 Python Gateway 独立服务，纠正归档为 JSONL 非 SQLite）。
+
+**删减/新增统计**（相对 `39072ec`）：Commit 1 共 13 files `+123/−30`（删 2 浅封装、新增 iir_common 2 文件）；Commit 2 共 2 files `+35/−33`（QoS 去重）；Commit 3 新增 2 文档 `+209` 行。
+
+**全量本地验证**
+
+- pytest `Master/Gateway/tests` **39 passed**；`Master/OTA/tests` **120 passed**；`deploy/test` **48 passed, 1 skipped**
+- `w0ros` Docker 权威复现：colcon build 7 包成功；colcon test **1469 tests, 0 errors, 0 failures, 4 skipped**；`compare_ros2_tests.py` **新增失败 0**
+- `Master/Web-Next` `cargo test` **65 passed / 0 failed**；`node --check` 14 JS 全通过；`scripts/check_encoding.py` 全仓通过（0 违规）
+- 红线：对外路由/JSON 未改；`iir-ota-agent` 独立、`iir-chassis` 无 `Wants=` 解耦；`run-bridge.sh` 与 `/opt/iir/current` 未改；UTF-8 无 BOM+LF；`asr.py`/硬件未动
+
+**验收标准**
+
+- [x] Gateway/OTA 边界清晰、OTA 为唯一 OTA 状态写入者
+- [x] 浅封装按 Deletion Test 删除，调用方/测试同步、无断链
+- [x] 管理员鉴权归一且有测试覆盖（401/`WWW-Authenticate`/fail-closed）
+- [x] `ros_bridge_shim` QoS 去重、诊断解析受控保留、部署边界不断裂
+- [x] `ENV_SCHEMA` 与 `ADR-002` 落地
+- [ ] 合并 `main` 前人工确认（本波完成后暂停，等待确认）
 
 ## Wave 5 — 文档 / CI 收口与发布校验（待执行）
 
