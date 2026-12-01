@@ -220,7 +220,7 @@ pub async fn close_owner(owner: u64, generation: u64) {
         )
         .await
         {
-            eprintln!("WP5 连接 {owner} 清理失败：{}", error.message);
+            crate::log_warn!("WP5 连接 {owner} 清理失败：{}", error.message);
         }
     }
 }

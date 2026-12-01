@@ -29,14 +29,14 @@ pub async fn maybe_start(cfg: &Arc<Config>) {
     let _ = acks_slot();
     let _ = SRV_EPOCH.get_or_init(|| crate::state::global().snapshot().srv_epoch);
     if cfg.bridge_token.is_none() {
-        eprintln!(
+        crate::log_warn!(
             "警告：OPI_BRIDGE_TOKEN 未设置——/bridge 端点 fail-closed（全部 401），\
              垫片将无法上报数据"
         );
     }
     ENABLED.store(true, Ordering::Relaxed);
     tokio::spawn(tick_task());
-    eprintln!(
+    crate::log_info!(
         "ros 模式：/bridge 已装配（POST /bridge/frames ≤{FRAME_BATCH_MAX} 帧/批、\
          GET /bridge/commands 长轮询），等待垫片连接"
     );

@@ -328,7 +328,7 @@ pub(crate) fn boot_mono_ms() -> u64 {
             }
         }
     }
-    eprintln!("警告：/proc/uptime 不可读，license expires_mono 退回进程 uptime 锚");
+    crate::log_warn!("警告：/proc/uptime 不可读，license expires_mono 退回进程 uptime 锚");
     safety::now_ms()
 }
 

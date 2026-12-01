@@ -77,7 +77,9 @@ pub async fn maybe_start(cfg: &Arc<Config>) {
             tokio::time::sleep(Duration::from_secs(POLL_SECS)).await;
         }
     });
-    eprintln!("ros 模式：系统占用采集器已启动（每 {POLL_SECS}s，/proc/stat + devfreq + df）");
+    crate::log_info!(
+        "ros 模式：系统占用采集器已启动（每 {POLL_SECS}s，/proc/stat + devfreq + df）"
+    );
 }
 
 /// 读 /proc/stat 首行 → (总 jiffies, idle+iowait)。

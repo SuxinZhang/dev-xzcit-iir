@@ -84,7 +84,7 @@ pub async fn maybe_start(cfg: &Arc<Config>) {
             tokio::time::sleep(Duration::from_secs(POLL_SECS)).await;
         }
     });
-    eprintln!("ros 模式：音频设备探测已启动（每 {POLL_SECS}s，/proc/asound）");
+    crate::log_info!("ros 模式：音频设备探测已启动（每 {POLL_SECS}s，/proc/asound）");
 }
 
 /// 在 /proc/asound/cards 里按编解码器名找声卡号（如 "es8388" → 2）。

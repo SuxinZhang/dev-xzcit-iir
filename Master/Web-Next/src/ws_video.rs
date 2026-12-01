@@ -124,7 +124,7 @@ pub async fn handle_socket(socket: WebSocket) {
                 }
                 if drops >= VIDEO_DROP_LIMIT {
                     // 慢客户端降级：主动断开，页面会自动重连（web_debug.py:2500-2505）。
-                    eprintln!("视频客户端连续 {VIDEO_DROP_LIMIT} 帧不可写，主动断开（慢客户端降级）");
+                    crate::log_warn!("视频客户端连续 {VIDEO_DROP_LIMIT} 帧不可写，主动断开（慢客户端降级）");
                     break;
                 }
             }

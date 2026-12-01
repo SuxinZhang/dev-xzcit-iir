@@ -309,9 +309,9 @@ fn configure_es8388_capture(card: u32) {
         {
             Ok(out) if !out.status.success() => {
                 let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                eprintln!("mic: amixer -c {card_s} {} 失败：{err}", args.join(" "));
+                crate::log_warn!("mic: amixer -c {card_s} {} 失败：{err}", args.join(" "));
             }
-            Err(e) => eprintln!("mic: 无法执行 amixer：{e}"),
+            Err(e) => crate::log_warn!("mic: 无法执行 amixer：{e}"),
             Ok(_) => {}
         }
     }

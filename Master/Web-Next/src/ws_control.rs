@@ -51,7 +51,7 @@ async fn send_interaction_reply(tx: &Sender<Message>, reply: Value) -> bool {
         .await,
         Ok(Ok(()))
     ) {
-        eprintln!("WP5 回执发送失败，关闭该连接的媒体会话");
+        crate::log_warn!("WP5 回执发送失败，关闭该连接的媒体会话");
         return false;
     }
     true
@@ -188,7 +188,7 @@ pub async fn handle_socket(socket: WebSocket) {
             )
             .await;
             if !matches!(sent, Ok(Ok(()))) {
-                eprintln!("控制客户端 {conn} 发送超时（对端长期不读），主动断开");
+                crate::log_warn!("控制客户端 {conn} 发送超时（对端长期不读），主动断开");
                 break;
             }
         }

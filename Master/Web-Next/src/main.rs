@@ -7,6 +7,7 @@
 mod audio;
 mod fake;
 mod interaction;
+mod logging;
 mod mic;
 mod netinfo;
 mod ros;
@@ -74,11 +75,11 @@ impl Config {
                     if let Some(v) = args.get(i) {
                         match v.parse::<u16>() {
                             Ok(p) => port = p,
-                            Err(_) => eprintln!("--port: 非法端口 {v:?}，忽略"),
+                            Err(_) => crate::log_warn!("--port: 非法端口 {v:?}，忽略"),
                         }
                     }
                 }
-                other => eprintln!("未知参数 {other:?}，忽略（支持：--fake --port <n>）"),
+                other => crate::log_warn!("未知参数 {other:?}，忽略（支持：--fake --port <n>）"),
             }
             i += 1;
         }
@@ -291,12 +292,13 @@ async fn api_wslog(headers: HeaderMap) -> impl IntoResponse {
 
 #[tokio::main]
 async fn main() {
+    logging::init_from_env();
     let cfg = Arc::new(Config::from_env_and_args());
     interaction::init().expect("WP5 configuration is invalid / WP5 配置无效");
     // Fail closed if neither token nor SHA-256 password is configured.
     // 若管理员令牌与 SHA-256 密码均未配置，则严格拒绝一切登录请求。
     if cfg.admin_token.is_none() && cfg.password_sha256.is_none() {
-        eprintln!(
+        crate::log_warn!(
             "警告：IIR_ADMIN_TOKEN / IIR_OTA_ADMIN_TOKEN 与 OPI_WEB_PASSWORD_SHA256 均未设置，登录通道将拒绝一切请求"
         );
     }
@@ -304,7 +306,7 @@ async fn main() {
     let store = state::init_global(mode);
     // 控制中枢（许可/手动/锁停/巡逻/导航/环形日志）先于数据源装配。
     safety::init_hub(&cfg);
-    eprintln!(
+    crate::log_info!(
         "srv_epoch={} mode={mode} port={}",
         store.snapshot().srv_epoch,
         cfg.port
@@ -423,7 +425,7 @@ async fn main() {
                 cfg.port
             )
         });
-    eprintln!(
+    crate::log_info!(
         "C50C Web-Next 监听 http://{bind_host}:{}（Ctrl-C 退出）",
         cfg.port
     );
