@@ -8,8 +8,8 @@
 | 波次 | 主题 | 状态 | 关键产物 |
 | --- | --- | --- | --- |
 | Wave 0 | 测试基线清零、实验脚本清理与架构决策建档 | 已完成 | 4 个 commit（含返工）、本文件、ADR-001；已合入 `main` `e5842fa` |
-| Wave 1 | systemd 归一、单目导航退役与遗留 Web 退役 | 已完成 | 5 个 commit（4 个重构 + 1 个测试对齐） |
-| Wave 2 | 取消单目视觉导航避障 | 已完成（并入 Wave 1） | 见 Wave 1 `278156d` |
+| Wave 1 | systemd 归一、单目导航退役与遗留 Web 退役 | 已完成 | 5 个 commit（4 个重构 + 1 个测试对齐）；已合入 `main` `fe35bb6` |
+| Wave 2 | ROS 2 核心包深度模块治理 | 已完成 | 2 个重构 commit + 文档；双 arbiter 去重、节点纯逻辑拆分 |
 | Wave 3 | 单一语言极简原则落地 | 待执行 | 待定 |
 | Wave 4 | 模块去重与配置单一真源 | 待执行 | 待定 |
 | Wave 5 | 文档 / CI 收口与发布校验 | 待执行 | 待定 |
@@ -76,9 +76,33 @@
 - [ ] 合并 `main` 前人工确认（本波次完成后暂停，等待确认）
 - 备注：`Master/Web-Next` Rust `cargo test` 有 3 个既有失败（`test_api_auth_verify_enforces_token`、`ros::tests::test_nav_result_patrol_advance_and_fail_lock`、`ros::tests::test_patrol_status_ota_contract_and_nav_readiness`）；`Master/Web-Next/src` 相对 `e5842fa` 无改动，属既有问题，不在本波次范围。
 
-## Wave 2 — 取消单目视觉导航避障（已完成，并入 Wave 1）
+## Wave 2 — ROS 2 核心包深度模块治理（已完成）
 
-**说明**：单目视觉导航避障退役已在 Wave 1 `278156d` 完成（删除 `iir_navigation_vision` 与 `vision_layer`，摄像头仅保留视频监控与纯抓拍）。原 Wave 2 验收项已由 Wave 1 覆盖；本波次不再单独执行。
+**范围**：消除 `c50c_uart3` 同包双 `arbiter.py`、清理生产 docstring 宿主机路径；将 `uart3_node.py` / `fusion_node.py` 的纯领域逻辑剥离为高内聚纯 Python 模块，节点只保留 ROS 生命周期与接线；清理生产裸 `print()`。
+
+**产出（分批独立 commit）**
+
+- `97ac9e0 refactor(w2): unify c50c_uart3 arbiter implementation and remove legacy duplicate`
+  - 顶层 `c50c_uart3/arbiter.py`（600 行）经全仓 `rg` 确认 **0 引用**（现役调用方全部使用 `chassis_cmd.arbiter`，906 行的四路输入权威实现），按 Deletion Test 直接删除，不保留浅转发副本。
+  - 清理 `chassis_cmd/__init__.py`、`session.py`、`arbiter.py` docstring 中残留的 `/home/snow/...` 宿主机路径（`c50c_uart3` 生产模块已清零）。
+- `f77d2a0 refactor(w2): separate pure domain logic from ROS node shells in uart3_node and fusion_node`
+  - 新增 `opi_robot/fusion_node/pure.py`：角度归一、帧龄解析、运动方向、航向 PI 修正、诊断 state 解析（均不依赖 rclpy）。
+  - 新增 `c50c_uart3/uart3_payloads.py`：底盘诊断字段、安全状态推导、超声测距换算（纯组装，无 rclpy 类型）。
+  - `fusion_node.py` 1310 → **1205** 行（−105）；`uart3_node.py` 1306 → **1281** 行（−25）；公开函数名经 `fusion_node` 重导出保持测试 API 不变。
+  - 修复拆分中发现的类型等价问题：`DiagnosticStatus.level` 为单字节 `bytes`，纯函数按 `bytes([0/1/2])` 返回，保持与 `DiagnosticStatus.OK/WARN/ERROR` 完全一致。
+- Commit 3（裸 `print()` 清理）：经扫描，`c50c_uart3/opi_robot/c50c_odom/iir_vision_rknn/iir_interaction` 非测试生产代码中，唯一 print 全部位于 **CLI 入口**（`opi_robot/scripts/*` 与 `iir_interaction/asr.py` 的 `interaction_asr` 入口），且 `asr.py` 的 stdout/stderr JSON 为测试与运维消费的结构化事件契约（`test_asr.py` 直接断言）。按“CLI 工具入口除外”规则，本波无合规替换目标，未产生代码改动。
+- `docs(w2): update refactor progress after Wave 2 completion`（本次文档提交）
+
+**行数/删减**（相对 `fe35bb6`）：8 files changed, **+231 / −762**；删除 600 行旧 `arbiter.py`，新增 200 行纯逻辑模块，两个大节点净减 130 行。
+
+**验收标准**
+
+- [x] 双 `arbiter.py` 经 Deletion Test 裁决为旧/新两代重叠实现，0 引用的旧副本已删除；现役全部使用 `chassis_cmd.arbiter`
+- [x] `c50c_uart3` 生产 docstring 无 `/home/snow` 残留
+- [x] `uart3_node.py` / `fusion_node.py` 纯逻辑剥离至高内聚模块，公开接口与行为等价
+- [x] 全包 docker `colcon build` 7 包成功；`colcon test-result` **1469 tests, 0 errors, 0 failures, 4 skipped**
+- [x] `scripts/check_encoding.py` 全仓通过（UTF-8 无 BOM + LF）
+- [ ] 合并 `main` 前人工确认（本波次完成后暂停，等待确认）
 
 ## Wave 3 — 单一语言极简原则落地（待执行）
 
