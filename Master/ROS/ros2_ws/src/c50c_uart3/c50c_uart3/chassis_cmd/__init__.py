@@ -4,8 +4,7 @@
 **不含任何串口 I/O，不发送任何数据**；发送与电机启动不在本模块职责内。
 
 来源与版本（任务 B，2026-11-08）：本文件复制自已审核候选
-``/home/snow/robot-task-worktrees/c50c-cmd-enc.RACZMy/worktree/ros_stage/
-opi_robot/opi_robot/chassis_cmd/__init__.py``（原 SHA-256
+`opi_robot/opi_robot/chassis_cmd/__init__.py`（原 SHA-256
 ``fb345477850c2d8faf8e46b66de5c3c6d20b9db088105981d400792530e9df11``）。
 本任务的改动只有两处：本段来源说明，以及文件末尾新增的
 ``validate_speed_command``（桥的输入校验）。协议常量、BCC、量化与

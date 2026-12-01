@@ -1,8 +1,7 @@
 """受控直行的命令仲裁（纯逻辑，无 ROS、无串口、无 I/O）。
 
-设计依据（只读核对）：已审核方案
-``/home/snow/robot-task-worktrees/c50c-nav-wiring.3hd8/worktree/task-results/
-c50c-nav-wiring-plan.md`` §3.2.1/§3.2.2 与任务书 B 第 3 条。本模块只实现
+设计依据（只读核对）：已审核方案 ``c50c-nav-wiring-plan.md``
+§3.2.1/§3.2.2 与任务书 B 第 3 条。本模块只实现
 **第一阶段直行所需的最小子集**，不实现导航、避障、建图。
 
 核心规则（每条都有对应测试）：
