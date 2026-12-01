@@ -343,7 +343,14 @@ class _Client:
             if opcode == 0x8:
                 return None
             if opcode == 0x1:
-                return json.loads(raw)
+                try:
+                    return json.loads(raw.decode('utf-8'))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    # Skip non-UTF-8 / non-JSON text frames (e.g. legacy binary
+                    # status payloads) instead of aborting the whole test.
+                    # 跳过非 UTF-8/非 JSON 文本帧（如旧版二进制 status 负载），
+                    # 不让整个测试因单帧解析失败而崩溃。
+                    continue
             continue
         return None
 

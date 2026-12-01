@@ -499,8 +499,16 @@ def test_single_valid_point_passes_zero_blocks_and_rearm_does_not_help():
 
 
 def test_no_rclpy_import_in_pure_module():
-    import sys
-    assert 'rclpy' not in sys.modules
+    """Pure module must not import rclpy at the source level.
+
+    The previous ``'rclpy' not in sys.modules`` assertion depended on the global
+    pytest-process import order and is unreliable once any other test imports
+    rclpy. The source check captures the actual intent.
+
+    纯模块源码不得 import rclpy。原先的 ``'rclpy' not in sys.modules`` 断言依赖
+    整个 pytest 进程的导入顺序，一旦其它用例导入 rclpy 就不可靠；源码检查才是
+    真正意图。
+    """
     src = open(mg.__file__, encoding='utf-8').read()
     assert 'import rclpy' not in src and 'from rclpy' not in src
 
