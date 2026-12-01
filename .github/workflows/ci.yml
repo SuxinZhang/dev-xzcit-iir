@@ -116,7 +116,7 @@ jobs:
           # 在 workspace 根目录运行，确保 colcon 能发现包与测试结果。
           cd "$GITHUB_WORKSPACE/Master/ROS/ros2_ws"
           colcon test --packages-select \
-            c50c_odom c50c_uart3 opi_robot iir_navigation iir_navigation_vision \
+            c50c_odom c50c_uart3 opi_robot iir_navigation \
             iir_interfaces iir_vision_rknn iir_interaction \
             --event-handlers console_cohesion+ || true
           colcon test-result --verbose || true

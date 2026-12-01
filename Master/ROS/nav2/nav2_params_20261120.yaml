@@ -231,7 +231,7 @@ local_costmap:
       footprint: "[[0.26, 0.20], [0.26, -0.20], [-0.20, -0.20], [-0.20, 0.20]]"
       footprint_clearing_enabled: True
       track_unknown_space: true
-      plugins: ["obstacle_layer", "ultrasonic_layer", "vision_layer", "inflation_layer"]
+      plugins: ["obstacle_layer", "ultrasonic_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: True
@@ -254,25 +254,7 @@ local_costmap:
         topics: ["/ultrasonic/front"]
         input_sensor_type: "VARIABLE"
         clear_on_max_reading: false
-      vision_layer:
-        plugin: "iir_navigation::VisionObstacleLayer"
-        # Keep disabled until calibrated camera intrinsics/ground homography and
-        # the real RKNN model are delivered; missing vision data must not block
-        # the verified LiDAR/ultrasonic costmap chain.
-        # 在相机内参/地面单应矩阵与真实 RKNN 模型交付前保持停用；
-        # 视觉数据缺失不得阻塞已验证的雷达/超声代价地图链路。
-        enabled: False
-        observation_sources: ground_obstacles
-        ground_obstacles:
-          topic: /vision/ground_obstacles
-          data_type: "PointCloud2"
-          expected_update_rate: 1.0
-          min_obstacle_height: 0.0
-          max_obstacle_height: 2.0
-          obstacle_min_range: 0.5
-          obstacle_max_range: 3.0
-          marking: True
-          clearing: False
+
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0

@@ -1,5 +1,7 @@
-"""Exercise the configured sensor layers with a real Nav2 costmap.
-使用真实 Nav2 代价地图验证配置的传感器图层。
+"""Exercise the configured non-vision sensor layers with a real Nav2 costmap.
+使用真实 Nav2 代价地图验证配置的**非视觉**传感器图层（激光雷达 / 超声波）。
+
+视觉导航避障已按 ADR-001 退役；本测试只保留 LiDAR 与超声波图层。
 """
 
 import math
@@ -16,9 +18,7 @@ from lifecycle_msgs.srv import ChangeState
 from nav_msgs.msg import OccupancyGrid
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import LaserScan, PointCloud2, Range
-from sensor_msgs_py.point_cloud2 import create_cloud_xyz32
-from std_msgs.msg import Header
+from sensor_msgs.msg import LaserScan, Range
 from tf2_ros import StaticTransformBroadcaster
 import yaml
 
@@ -56,9 +56,6 @@ def costmap(tmp_path_factory):
         node.scan = node.create_publisher(LaserScan, '/scan',
                                           qos_profile_sensor_data)
         node.range = node.create_publisher(Range, '/ultrasonic/front',
-                                           qos_profile_sensor_data)
-        node.cloud = node.create_publisher(PointCloud2,
-                                           '/vision/ground_obstacles',
                                            qos_profile_sensor_data)
         client = node.create_client(ChangeState, '/costmap/costmap/change_state')
         try:
@@ -127,74 +124,3 @@ def test_ultrasonic_marks_the_local_costmap(costmap):
         costmap.range.publish(reading)
 
     wait_for_cost(costmap, publish, 1.0, 0.0, marked=True)
-
-
-def test_projected_vision_marks_the_local_costmap(costmap):
-    def publish():
-        header = Header()
-        header.stamp = costmap.get_clock().now().to_msg()
-        header.frame_id = 'base_link'
-        costmap.cloud.publish(create_cloud_xyz32(header, [[1.0, 0.7, 0.1]]))
-
-    wait_for_cost(costmap, publish, 1.0, 0.7, marked=True)
-
-
-def publish_vision(costmap, points):
-    header = Header()
-    header.stamp = costmap.get_clock().now().to_msg()
-    header.frame_id = 'base_link'
-    costmap.cloud.publish(create_cloud_xyz32(header, points))
-
-
-def test_vision_obstacle_disappears_when_the_next_cloud_is_empty(costmap):
-    wait_for_cost(costmap, lambda: publish_vision(costmap, [[1.0, 0.7, 0.1]]),
-                  1.0, 0.7, marked=True)
-
-    def publish_empty():
-        publish_vision(costmap, [])
-
-    wait_for_cost(costmap, publish_empty, 1.0, 0.7, marked=False)
-
-
-def test_clearing_vision_preserves_lidar_and_ultrasonic_obstacles(costmap):
-    test_lidar_marks_the_local_costmap(costmap)
-    test_ultrasonic_marks_the_local_costmap(costmap)
-    wait_for_cost(costmap, lambda: publish_vision(costmap, [[1.0, 0.7, 0.1]]),
-                  1.0, 0.7, marked=True)
-
-    def publish_empty():
-        publish_vision(costmap, [])
-
-    wait_for_cost(costmap, publish_empty, 1.0, 0.7, marked=False)
-    wait_for_cost(costmap, publish_empty, 0.0, 1.0, marked=True)
-    wait_for_cost(costmap, publish_empty, 1.0, 0.0, marked=True)
-
-
-def test_projected_vision_respects_the_minimum_range(costmap):
-    deadline = time.monotonic() + 2.0
-    received_grid = False
-    while time.monotonic() < deadline:
-        publish_vision(costmap, [[0.35, 0.3, 0.1]])
-        rclpy.spin_once(costmap, timeout_sec=0.1)
-        grid = costmap.grid
-        if grid is None:
-            continue
-        col = math.floor((0.35 - grid.info.origin.position.x) / grid.info.resolution)
-        row = math.floor((0.3 - grid.info.origin.position.y) / grid.info.resolution)
-        observed = max(grid.data[r * grid.info.width + c]
-                       for r in range(row - 1, row + 2)
-                       for c in range(col - 1, col + 2))
-        assert observed < 90
-        received_grid = True
-    assert received_grid and costmap.cloud.get_subscription_count() > 0
-
-
-def test_a_timed_out_vision_source_marks_the_costmap_not_current(tmp_path):
-    params = yaml.safe_load(PARAMS.read_text(encoding='utf-8'))
-    values = params['local_costmap']['local_costmap']['ros__parameters']
-    config_path = tmp_path / 'params.yaml'
-    config_path.write_text(yaml.safe_dump({'costmap': {'costmap':
-                           {'ros__parameters': values}}}), encoding='utf-8')
-    result = subprocess.run(['vision_layer_probe', str(config_path)],
-                            capture_output=True, text=True, timeout=15.0)
-    assert result.returncode == 0, result.stdout + result.stderr

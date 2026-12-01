@@ -53,10 +53,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'patrol_map_yaml', default_value='',
             description='地图 yaml 路径（SLAM/nav2 保存的地图），路线按它绑定'),
-        DeclareLaunchArgument('enable_navigation_vision', default_value='false'),
-        DeclareLaunchArgument('vision_model_file', default_value=''),
-        DeclareLaunchArgument('camera_calibration_file', default_value=''),
-        DeclareLaunchArgument('ground_calibration_file', default_value=''),
+
         # Disable legacy web_debug when WP5 iir-web (Web-Next) owns port 8088.
         # 当 WP5 由 iir-web (Web-Next) 占用 8088 端口时，通过该参数关闭旧版 web_debug，防止抢占端口与多余 CPU 消耗。
         DeclareLaunchArgument('enable_web_debug', default_value='true'),
@@ -99,16 +96,6 @@ def generate_launch_description():
                         '--roll', '-1.5707963267948966', '--pitch', '0',
                         '--yaw', '-1.5707963267948966']),
 
-        # Consume the existing camera stream; never open another camera device.
-        # 订阅现有相机图像流，禁止打开第二个相机设备。
-        Node(package='iir_navigation_vision', executable='vision_node',
-             name='iir_navigation_vision', output='screen',
-             condition=IfCondition(LaunchConfiguration('enable_navigation_vision')),
-             parameters=[{
-                 'model_file': LaunchConfiguration('vision_model_file'),
-                 'camera_calibration_file': LaunchConfiguration('camera_calibration_file'),
-                 'ground_calibration_file': LaunchConfiguration('ground_calibration_file'),
-             }]),
 
         # WP4 inspection capture also reuses the shared camera stream.
         # WP4 巡检抓拍同样复用共享相机流。

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start the navigation perception, EKF, navigation vision, and Nav2 localization/navigation stack.
 # Loaded via /opt/iir/current by default and configurable via environment variables.
-# 启动 opi_robot（雷达/相机/融合）、EKF、iir_navigation_vision 与 Nav2 定位/导航栈；
+# 启动 opi_robot（雷达/相机/融合）、EKF 与 Nav2 定位/导航栈；
 # 默认从 /opt/iir/current 加载，并支持环境变量覆盖。
 set -euo pipefail
 
@@ -23,10 +23,6 @@ body_half_length="${IIR_BODY_HALF_LENGTH:-0.2}"
 body_half_width="${IIR_BODY_HALF_WIDTH:-0.2}"
 body_center_x="${IIR_BODY_CENTER_X:--0.08}"
 
-nav_vision_enable="${IIR_NAV_VISION_ENABLE:-false}"
-nav_vision_model="${IIR_NAV_VISION_MODEL:-}"
-camera_calib="${IIR_CAMERA_CALIB:-}"
-ground_calib="${IIR_GROUND_CALIB:-}"
 
 ekf_params="${IIR_EKF_PARAMS:-$root/Master/ROS/config/ekf.yaml}"
 loc_launch="${IIR_LOC_LAUNCH:-$root/Master/ROS/nav2/nav2_localization.launch.py}"
@@ -80,10 +76,8 @@ cleanup() {
 }
 trap 'cleanup INT; exit 0' INT TERM
 
-# 1. opi_robot (camera, lidar, fusion, web_debug) and optional iir_navigation_vision.
-# Only pass optional path args when non-empty because ROS 2 Humble rejects 'arg:='.
-# 1. 启动 opi_robot（相机、雷达、融合、调试节点）及可选的 iir_navigation_vision 导航视觉节点。
-# 仅在可选路径非空时传参，避免 ROS 2 Humble 拒绝空值 'arg:='。
+# 1. opi_robot (camera, lidar, fusion, web_debug).
+# 1. 启动 opi_robot（相机、雷达、融合、调试节点）。
 robot_launch_args=(
     "video_device:=$video_device"
     "lidar_port:=$lidar_port"
@@ -91,12 +85,8 @@ robot_launch_args=(
     "body_half_length:=$body_half_length"
     "body_half_width:=$body_half_width"
     "body_center_x:=$body_center_x"
-    "enable_navigation_vision:=$nav_vision_enable"
     "enable_web_debug:=false"
 )
-[ -n "$nav_vision_model" ] && robot_launch_args+=("vision_model_file:=$nav_vision_model")
-[ -n "$camera_calib" ] && robot_launch_args+=("camera_calibration_file:=$camera_calib")
-[ -n "$ground_calib" ] && robot_launch_args+=("ground_calibration_file:=$ground_calib")
 ros2 launch opi_robot robot.launch.py "${robot_launch_args[@]}" &
 pids+=("$!")
 
