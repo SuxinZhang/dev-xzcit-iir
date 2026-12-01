@@ -89,6 +89,8 @@ from .chassis_cmd.bridge import DEFAULT_FIRMWARE_PROTOCOL
 from .chassis_cmd.ownership import endpoint_is_tainted, mark_endpoint_tainted
 from .conversions import imu_measurements
 from .frame_parser import StatusFrame, StatusFrameParser
+from .uart3_payloads import (build_chassis_diagnostics_values,
+                             build_safety_status, ultrasonic_range_m)
 from .dock_safety import DockSafety
 from .uplink_stream import UplinkStreamParser
 try:
@@ -593,21 +595,9 @@ class C50CUart3Node(Node):
 
     def _publish_chassis_diagnostics(self, frame: StatusFrame, stamp) -> None:
         """发布同一校验帧；电压和编码器标度仍需实车确认。"""
-        values = {
-            'raw_frame_hex': frame.frame_bytes.hex(),
-            'parser_frames_accepted_total': self._parser.frames_accepted,
-            'parser_candidates_rejected_total': self._parser.candidates_rejected,
-            'voltage_mv': frame.voltage_mv,
-            'vx_mm_s': frame.chassis_velocity_mm_s[0],
-            'vy_mm_s': frame.chassis_velocity_mm_s[1],
-            'yaw_rate_mrad_s': frame.chassis_yaw_rate_mrad_s,
-            'stop_flag': frame.stop_flag,
-        }
-        for name, value in zip('abcd', frame.encoder_counts):
-            values[f'encoder_{name}_reported'] = value
-        for channel, value in enumerate(frame.pwm_counts, start=1):
-            values[f'pwm_ch{channel}'] = value
-        values['ultrasonic_front_mm'] = frame.ultrasonic_front_mm
+        values = build_chassis_diagnostics_values(
+            frame, self._parser.frames_accepted,
+            self._parser.candidates_rejected)
         status = DiagnosticStatus()
         status.name = 'chassis'
         status.hardware_id = 'c50c_uart3'
@@ -736,10 +726,7 @@ class C50CUart3Node(Node):
         msg.field_of_view = 0.2618        # 模块规格 ~15° (rad)
         msg.min_range = 0.02
         msg.max_range = self._ultrasonic_max_range_m
-        if frame.ultrasonic_front_mm == 0xFFFF:
-            msg.range = msg.max_range
-        else:
-            msg.range = frame.ultrasonic_front_mm / 1000.0
+        msg.range = ultrasonic_range_m(frame, msg.max_range)
         self._ultrasonic_publisher.publish(msg)
         std_pub = getattr(self, '_ultrasonic_std_publisher', None)
         if std_pub is not None:
@@ -752,25 +739,13 @@ class C50CUart3Node(Node):
         pub = getattr(self, '_safety_status_publisher', None)
         if pub is None:
             return
-        stop_flag = int(frame.stop_flag)
+        level, message, values = build_safety_status(frame)
         st = DiagnosticStatus()
         st.name = 'chassis_safety'
         st.hardware_id = 'c50c_uart3'
-        st.level = DiagnosticStatus.ERROR if (stop_flag & 0x02) else (
-            DiagnosticStatus.WARN if stop_flag != 0 else DiagnosticStatus.OK
-        )
-        st.message = 'SOS active' if (stop_flag & 0x02) else (
-            'Chassis safety stop' if stop_flag != 0 else 'OK'
-        )
-        st.values = [
-            KeyValue(key='stop_flag', value=str(stop_flag)),
-            KeyValue(key='sos_active', value=str(bool(stop_flag & 0x02)).lower()),
-            KeyValue(key='pe4_estop', value=str(bool(stop_flag & 0x01)).lower()),
-            KeyValue(key='uart_timeout', value=str(bool(stop_flag & 0x04)).lower()),
-            KeyValue(key='undervoltage', value=str(bool(stop_flag & 0x08)).lower()),
-            KeyValue(key='d50a_fault', value=str(bool(stop_flag & 0x10)).lower()),
-            KeyValue(key='voltage_mv', value=str(frame.voltage_mv)),
-        ]
+        st.level = level
+        st.message = message
+        st.values = [KeyValue(key=key, value=value) for key, value in values]
         pub.publish(st)
 
     def _handle_version(self, frame: bytes) -> None:
