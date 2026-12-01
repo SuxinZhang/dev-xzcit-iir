@@ -9,8 +9,8 @@
 | --- | --- | --- | --- |
 | Wave 0 | 测试基线清零、实验脚本清理与架构决策建档 | 已完成 | 4 个 commit（含返工）、本文件、ADR-001；已合入 `main` `e5842fa` |
 | Wave 1 | systemd 归一、单目导航退役与遗留 Web 退役 | 已完成 | 5 个 commit（4 个重构 + 1 个测试对齐）；已合入 `main` `fe35bb6` |
-| Wave 2 | ROS 2 核心包深度模块治理 | 已完成 | 2 个重构 commit + 文档；双 arbiter 去重、节点纯逻辑拆分 |
-| Wave 3 | 单一语言极简原则落地 | 待执行 | 待定 |
+| Wave 2 | ROS 2 核心包深度模块治理 | 已完成 | 2 个重构 commit + 文档；双 arbiter 去重、节点纯逻辑拆分；已合入 `main` `79bcf7c` |
+| Wave 3 | Master/Web-Next 深度模块拆解与基线修绿 | 已完成（待确认合入） | 5 个 commit；ros.rs 7 子模块、结构化日志、app.js 4 域拆分 |
 | Wave 4 | 模块去重与配置单一真源 | 待执行 | 待定 |
 | Wave 5 | 文档 / CI 收口与发布校验 | 待执行 | 待定 |
 
@@ -93,6 +93,8 @@
 - Commit 3（裸 `print()` 清理）：经扫描，`c50c_uart3/opi_robot/c50c_odom/iir_vision_rknn/iir_interaction` 非测试生产代码中，唯一 print 全部位于 **CLI 入口**（`opi_robot/scripts/*` 与 `iir_interaction/asr.py` 的 `interaction_asr` 入口），且 `asr.py` 的 stdout/stderr JSON 为测试与运维消费的结构化事件契约（`test_asr.py` 直接断言）。按“CLI 工具入口除外”规则，本波无合规替换目标，未产生代码改动。
 - `docs(w2): update refactor progress after Wave 2 completion`（本次文档提交）
 
+**合入**：`refactor/w2-ros2-core` 三提交（`97ac9e0` / `f77d2a0` / `79bcf7c`）经 `--ff-only` 快进合入 `main`，`origin/main` = **`79bcf7c`**；本地 `dev` 同步至 `79bcf7c`（未推送）；已清理 `../wt-refactor-w2` 工作树与本地 `refactor/w2-ros2-core` 分支。
+
 **行数/删减**（相对 `fe35bb6`）：8 files changed, **+231 / −762**；删除 600 行旧 `arbiter.py`，新增 200 行纯逻辑模块，两个大节点净减 130 行。
 
 **验收标准**
@@ -104,14 +106,50 @@
 - [x] `scripts/check_encoding.py` 全仓通过（UTF-8 无 BOM + LF）
 - [ ] 合并 `main` 前人工确认（本波次完成后暂停，等待确认）
 
-## Wave 3 — 单一语言极简原则落地（待执行）
+## Wave 3 — Master/Web-Next 深度模块拆解与基线修绿（已完成，待确认合入）
 
-**范围**：合并可归一的多语言胶水层（如 Web 桥接 shim、跨语言脚本），同一功能只保留一种语言的实现。
+**范围**：先修绿 `Master/Web-Next` 既有 3 个 `cargo test` 失败建立 100% 绿灯基线；将 3556 行 `ros.rs` 拆为 7 个高内聚深子模块；统一 Rust 生产日志（消除 19 处裸 `eprintln!`）；按功能域拆分 1860 行前端 `app.js`。严守对外 HTTP/WS 路由、JSON 字段、REP-103 转向符号、手动接管 `nav_cancel`、单页认证流 100% 兼容；零 npm 构建（原生 IIFE）；UTF-8 无 BOM + LF；`asr.py` CLI JSON 事件契约保持原样不改。
 
-**验收标准（草案，待细化）**
+> 波次编号对账：本文件旧 Wave 3 主题为「单一语言极简原则落地」，本轮实际执行为「Master/Web-Next 深度模块拆解与基线修绿」；旧「单一语言极简」并入后续收口议题保留，Wave 4/5 仍待执行，历史内容不删除。
 
-- 新增/变更功能不再引入多语言胶水层
-- 既有冗余胶水层收敛，无重复功能实现
+**产出（分批独立 commit；基于最新 `main` 的隔离工作树 `../wt-refactor-w3`，分支 `refactor/w3-web-next`）**
+
+- `b6bf2a8 fix(w3): repair three pre-existing Web-Next cargo test failures`
+- `d6017b2 refactor(w3): split monolithic ros.rs into cohesive deep submodules`
+- `f7a5df9 refactor(w3): replace raw eprintln calls with structured logging in Web-Next`
+- `05247e0 refactor(w3): modularize Web-Next frontend app.js by feature domain`
+- `docs(w3): update refactor progress after Wave 3 completion`（本次文档提交）
+
+**3 个既有 cargo test 根因（Commit 1）**
+
+本机以 CI 口径 `--test-threads=1` 实测稳定 63/63，但默认并行 `cargo test` 稳定复现 60/63（3 failed，失败集合随调度浮动，典型为 `test_nav_result_patrol_advance_and_fail_lock` / `test_patrol_status_ota_contract_and_nav_readiness` / `test_on_manual_takeover_cancels_active_nav_goal`）。根因为跨模块测试共享进程级 `OnceLock` 全局态（`safety::HUB.control`、`ros::RAW/QUEUE/INTENT/ACKS`），而 `TEST_LOCK` 仅存在于 `ros::tests`，`main::tests` / `ws_control::tests` 未共享同一把锁：并行时持锁期间 panic 使 Mutex 中毒（`PoisonError`）连锁污染；且测试间无全局重置，随机顺序残留状态使巡逻派发失效（`sending_rid` unwrap None）。加固：新增 `src/test_support.rs` 全局 `GLOBAL_TEST_LOCK` 统一串行、`ros::reset_globals_for_test()` + `safety::Hub::reset_for_test` 消除顺序依赖、async 测试跨 `await` 持锁处精确 `#[allow(clippy::await_holding_lock)]`。**未弱化任何断言**（无 assert 删除/放宽、无 `#[ignore]`）。
+
+**拆分前后行数对比**
+
+| 对象 | 前 | 后 |
+| --- | --- | --- |
+| `src/ros.rs` | 3556 | 拆为 `src/ros/` 7 文件：`mod.rs` 174 / `model.rs` 298 / `queue.rs` 248 / `inputs.rs` 464 / `patrol_nav.rs` 696 / `status.rs` 505 / `http.rs` 136（另 `tests.rs` 1104 测试独立）；合计约 3625 |
+| `web/js/app.js` | 1860 | shell 605 + `app-teleop.js` 227 + `app-nav-map.js` 312 + `app-audio.js` 149 + `app-status.js` 711；合计约 2004 |
+| `src/safety.rs` / `src/ws_control.rs` | 1616 / 1324 | 克制不拆（无清晰可独立单测的纯片段；对外符号零改动） |
+| 新增 | — | `src/logging.rs`、`src/test_support.rs` |
+
+**全量本地验证（`refactor/w3-web-next`，合入前）**
+
+- `cargo fmt --check`：通过；`cargo clippy --all-targets`：warning 数 = 基线 55（无新增）
+- `cargo test`：**65 passed / 0 failed**（并行与单线程；含新增 `logging` 2 项纯函数测试，原 63 项保持）
+- `cargo build --release` 与 `aarch64-unknown-linux-musl` 交叉编译：均成功；`Cargo.toml`/`Cargo.lock` 零 diff
+- 前端：14 个 `web/js/*.js` 全部 `node --check` 通过；`web/test/*.cjs` 16 项全通过（inspection 1 + interaction 10 + ota 5）；`include_str!` 14 = 文件数；`--fake` 服务冒烟 4 个新 JS 与 index 均 HTTP 200
+- `python3 scripts/check_encoding.py`：全仓通过（UTF-8 无 BOM + LF）；`asr.py` 无改动
+
+**验收标准**
+
+- [x] 3 个既有 `cargo test` 失败修复，默认并行与单线程 `cargo test` 全绿
+- [x] `ros.rs` 拆为 7 个深子模块，对外 `crate::ros::*` 与红线语义零变化（`nav_cancel` 27=27，`apply_*` 17=17）
+- [x] 19 处裸 `eprintln!` 全部替换为结构化日志（`eprintln` 计数 0），零新增依赖
+- [x] `app.js` 按 4 域拆分，零构建 IIFE + `C50C.App.*`，`node --check`/cjs 全通过
+- [x] 红线 10 项（路由 / JSON / REP-103 / `nav_cancel` / 认证 / 零构建 / 编码 / 注释 / 依赖 / `asr.py`）逐项核对
+- [ ] 合并 `main` 前人工确认（本波次完成后暂停，等待确认）
+- 备注：本环境无 GUI，前端浏览器交互冒烟未执行，建议上机复核；`app.js` shell 605 行略高于 520 目标（保留跨域 util 与单页认证流，属合理保留）。
 
 ## Wave 4 — 模块去重与配置单一真源（待执行）
 
