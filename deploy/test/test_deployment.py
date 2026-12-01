@@ -577,8 +577,8 @@ with patch('urllib.request.urlopen', lambda req, timeout=0.5: io.BytesIO(json.du
             self.assertNotEqual(res_missing.returncode, 0)
 
     def test_run_nav_launches_perception_ekf_and_nav2_with_env_overrides(self):
-        """run-nav.sh launches opi_robot, static TFs, ekf, optional vision, and Nav2 stacks.
-        验证 run-nav.sh 启动 opi_robot、静态 TF、ekf、导航视觉与 Nav2 定位导航栈。
+        """run-nav.sh launches opi_robot, static TFs, ekf, and Nav2 stacks.
+        验证 run-nav.sh 启动 opi_robot、静态 TF、ekf 与 Nav2 定位导航栈（视觉导航已退役）。
         """
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -600,7 +600,7 @@ with patch('urllib.request.urlopen', lambda req, timeout=0.5: io.BytesIO(json.du
                 'IIR_DEPLOY_DIR': str(DEPLOY),
                 'IIR_ROS_SETUP': str(ros_setup),
                 'IIR_ROS_WS_SETUP': str(ws_setup),
-                'IIR_NAV_VISION_ENABLE': 'true',
+
                 'IIR_NAV_MAX_SPEED': '0.25',
             }
             res = subprocess.run(['bash', str(DEPLOY / 'run-nav.sh')], env=env,
@@ -608,7 +608,7 @@ with patch('urllib.request.urlopen', lambda req, timeout=0.5: io.BytesIO(json.du
             self.assertEqual(res.returncode, 0, res.stderr)
             calls = log_file.read_text(encoding='utf-8')
             self.assertIn('launch opi_robot robot.launch.py', calls)
-            self.assertIn('enable_navigation_vision:=true', calls)
+            self.assertNotIn('enable_navigation_vision', calls)
             self.assertIn('run tf2_ros static_transform_publisher', calls)
             self.assertIn('run robot_localization ekf_node', calls)
             self.assertIn('nav2_localization.launch.py', calls)
