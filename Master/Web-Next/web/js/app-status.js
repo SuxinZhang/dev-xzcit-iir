@@ -214,9 +214,12 @@
     state.camDirty = false;
     var cv = $('cam');
     var cx = cv.getContext('2d');
-    // Camera stream is already upright; draw directly without 180-degree inversion.
-    // 当前相机画面本身正立，直接绘制原图不再做 180° 翻转。
+    // 纠正倒装相机的画面方向，截图也使用旋转后的画布。
+    cx.save();
+    cx.translate(cv.width, cv.height);
+    cx.rotate(Math.PI);
     cx.drawImage(state.camImg, 0, 0, cv.width, cv.height);
+    cx.restore();
     // 辅助线（九宫格 + 十字细线）叠在视频上，默认关；只在开启时画
     if (ui.guide) {
       cx.strokeStyle = 'rgba(231,233,239,0.5)';

@@ -734,6 +734,7 @@ dialog#auth-dialog h1 {
  * 浮层本身保持透明（无底色/边框/投影）；放开命中以收滚轮缩放与双击
  * 复位（canvas-radar.js 在 canvas 上挂 wheel/dblclick）。 */
 .cam-wrap { position: relative; }
+#interaction-video { rotate: 180deg; }
 .radar-pip {
   position: absolute;
   right: 10px;
