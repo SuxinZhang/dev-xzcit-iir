@@ -17,6 +17,9 @@ mod sysinfo;
 mod ws_control;
 mod ws_video;
 
+#[cfg(test)]
+mod test_support;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -453,8 +456,15 @@ mod tests {
         assert_eq!(resp.headers().get(header::LOCATION).unwrap(), "/");
     }
 
+    // The global test lock is a std Mutex intentionally held across `.await`;
+    // tokio::test uses a single-threaded runtime, so it cannot deadlock and it
+    // serializes this global-state test against other modules' tests.
+    // 全局测试锁为 std Mutex，故意跨 `.await` 持有；tokio::test 采用单线程
+    // 运行时，不会死锁，并让此全局态用例与其他模块用例串行。
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn test_api_auth_verify_enforces_token() {
+        let _guard = crate::test_support::lock_globals();
         let cfg = Config {
             fake: true,
             port: 0,

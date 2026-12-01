@@ -1398,6 +1398,37 @@ impl Hub {
 }
 
 #[cfg(test)]
+impl Hub {
+    /// Reset runtime control state to a clean "stopped" baseline for tests so
+    /// that ordering across tests (serial or parallel) does not leak state.
+    /// 为测试将控制运行时状态重置为干净的「已停止」基线，消除用例间
+    /// （串行或并行）的状态泄漏。
+    pub(crate) fn reset_for_test(&self) {
+        let mut ctl = self.control.lock().unwrap_or_else(|e| e.into_inner());
+        ctl.current_map_id = None;
+        ctl.map_seq_last = 0;
+        ctl.license = License::new();
+        ctl.manual = Manual::new();
+        ctl.patrol = Patrol::new();
+        ctl.nav = NavGoal::new();
+        ctl.cruise_on = false;
+        ctl.locked = true;
+        ctl.lock_reason = "global_stop".into();
+        ctl.user_locked = false;
+        ctl.us_latched = false;
+        ctl.relocal_busy = false;
+        ctl.live_t_ms = None;
+        ctl.session_lost.clear();
+        ctl.live_sessions.clear();
+        ctl.live_controls.clear();
+        drop(ctl);
+        let mut log = self.wslog.lock().unwrap_or_else(|e| e.into_inner());
+        log.items.clear();
+        log.last_frame_ms = 0;
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

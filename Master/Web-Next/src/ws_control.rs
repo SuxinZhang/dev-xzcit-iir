@@ -1256,8 +1256,15 @@ mod tests {
 
     /// Verify unauthenticated connections can view control & trigger motion_stop, while writes are rejected until token login.
     /// 验证未登录连接可只读进入控制页并触发急停，而其他控制写操作在令牌登录前一律被拒绝。
+    // The global test lock is a std Mutex intentionally held across `.await`;
+    // tokio::test uses a single-threaded runtime, so it cannot deadlock and it
+    // serializes this global-state test against other modules' tests.
+    // 全局测试锁为 std Mutex，故意跨 `.await` 持有；tokio::test 采用单线程
+    // 运行时，不会死锁，并让此全局态用例与其他模块用例串行。
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn test_unauthenticated_readonly_estop_and_token_auth_flow() {
+        let _guard = crate::test_support::lock_globals();
         let hub = test_hub();
         let prev_token = {
             let mut ctl = hub.control.lock().unwrap();

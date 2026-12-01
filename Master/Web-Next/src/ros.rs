@@ -2443,6 +2443,46 @@ fn raw_last_batch_ms() -> Option<u64> {
 }
 
 // ---------------------------------------------------------------------------
+// 测试辅助：全局状态重置
+// ---------------------------------------------------------------------------
+
+/// Reset all process-global ros state to a clean baseline for tests so that
+/// results do not depend on execution order (serial or parallel).
+/// 为测试将全部进程级 ros 全局状态重置到干净基线，使结果不依赖执行顺序
+/// （串行或并行）。
+#[cfg(test)]
+pub(crate) fn reset_globals_for_test() {
+    {
+        let mut raw = raw_slot().lock().unwrap_or_else(|e| e.into_inner());
+        *raw = Raw::new();
+    }
+    {
+        let mut st = queue_slot().st.lock().unwrap_or_else(|e| e.into_inner());
+        st.next_id = 1;
+        st.ring.clear();
+        st.patrol_slot = None;
+        st.last_cursor = 0;
+    }
+    {
+        let mut intent = intent_slot().lock().unwrap_or_else(|e| e.into_inner());
+        *intent = Intent {
+            last_authorize: None,
+            manual_stream: false,
+            last_manual: None,
+            last_cruise: None,
+            last_patrol_frame_ms: 0,
+            rid_seq: 0,
+        };
+    }
+    acks_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    safety::global().reset_for_test();
+    ENABLED.store(false, Ordering::Relaxed);
+}
+
+// ---------------------------------------------------------------------------
 // 测试
 // ---------------------------------------------------------------------------
 
@@ -2452,10 +2492,9 @@ mod tests {
     use serde_json::json;
 
     /// 测试共享进程级静态（OnceLock 全局 + 命令队列 + 媒体槽），必须串行。
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
-
+    /// 统一委托跨模块全局门闩，避免与 main::tests 并行竞争同一 HUB。
     fn guard() -> std::sync::MutexGuard<'static, ()> {
-        TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+        crate::test_support::lock_globals()
     }
 
     /// 测试装配：全局 OnceLock 幂等初始化（首个测试生效，后续复用）。
@@ -2476,6 +2515,7 @@ mod tests {
         init_token(cfg);
         let _ = crate::state::init_global("ros");
         let _ = safety::init_hub(cfg);
+        reset_globals_for_test();
         let _ = raw_slot();
         let _ = queue_slot();
         let _ = intent_slot();
