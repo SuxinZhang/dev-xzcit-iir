@@ -162,12 +162,12 @@ int main(void)
      * 1. Legacy RC capture on PE9/PE11 is permanently removed (Invariant 4); PE9 uses TIM1_CH1 IC.
      * 2. Hardware I2C1 on PB8/PB9 is omitted because PCB swaps PB9=SCL / PB8=SDA (400 kHz SW I2C).
      * 3. Manual controller init, control, and disconnect gate are permanently removed.
-     * 4. D50A RS485 polling on USART2 is disabled because hardware uses PWM + INA/INB motor drivers.
+     * 4. D50A RS485 (USART2) is permanently retired (driver directory removed; ext frame byte[8] reserved = 0).
      * 硬件约束说明（C50C-V4.3）：
      * 1. 已彻底禁用原航模遥控捕获（红线第 4 条），PE9 配置为 TIM1_CH1 超声波硬件输入捕获。
      * 2. 不启用硬件 I2C1，因原理图将 PB9(SCL)/PB8(SDA) 物理反接（采用 400 kHz 开漏软件 I2C）。
      * 3. 已永久取消无线/有线操控接收机初始化、控制逻辑及断链安全门。
-     * 4. 实车采用纯 PWM + INA/INB 直流电机驱动板，停用 USART2 D50A RS485 初始化与轮询。 */
+     * 4. D50A RS485（USART2）已永久退役（驱动目录已删除，扩展帧 byte[8] 保留恒 0）。 */
 
     /* Construct BSP handles and start FreeRTOS chassis control, IMU, and telemetry tasks.
      * 初始化板级驱动句柄并创建 FreeRTOS 控制、IMU 采集与遥测任务。 */
@@ -178,7 +178,7 @@ int main(void)
         .htim_enc_b = &htim3,
         .htim_enc_c = &htim4,
         .htim_enc_d = &htim5,
-        .huart2_d50a = NULL,
+
         .huart3_host = &huart3,
         .hadc1_bat = &hadc1,
     };

@@ -1,14 +1,14 @@
 /**
  * @file test_safety_and_wp2.c
  * @brief Host unit tests for WP2 safety manager, HC-SR04 median/pulse conversion,
- *        ICM-20948 axis rotation, D50A RS485 frame codec, CAN1 auto-docking solver,
+ *        ICM-20948 axis rotation, CAN1 auto-docking solver,
  *        and protocol_v3 extended commands/telemetry.
- *        WP2 安全状态机、HC-SR04 中值滤波/脉宽换算、ICM-20948 坐标映射、D50A RS485 编解码、
+ *        WP2 安全状态机、HC-SR04 中值滤波/脉宽换算、ICM-20948 坐标映射、
  *        CAN1 自动回充逻辑及 protocol_v3 扩展帧的宿主机单元测试。
  */
 
 #include "can_auto_dock/bsp_can_dock.h"
-#include "d50a_rs485/bsp_d50a.h"
+
 #include "hc_sr04/bsp_hc_sr04.h"
 #include "icm20948/bsp_icm20948.h"
 #include "motor_control.h"
@@ -44,7 +44,7 @@ static void test_safety_state_machine(void)
         .physical_sos_pressed = false,
         .uart_timed_out = false,
         .battery_mv = 24000u,
-        .d50a_alarm_mask = 0u,
+
         .docking_active = false,
         .now_ms = 0u,
     };
@@ -115,19 +115,6 @@ static void test_safety_state_machine(void)
     assert(!dec.allow_motor_output && dec.sos_active);
     IIR_Safety_SetRemoteSos(&st, false, false);
 
-    /* D50A offline bit (0x80) alone warns telemetry without locking out differential motors;
-     * real driver faults (bits 0..3) cut PWM immediately.
-     * D50A 仅离线（0x80）时允许无 RS485 台架调试，一旦发生过流/过温等真实故障立即锁停。 */
-    in.d50a_alarm_mask = (uint8_t)BSP_D50A_FAULT_OFFLINE;
-    dec = IIR_Safety_Evaluate(&st, &in);
-    assert(dec.allow_motor_output);
-
-    in.d50a_alarm_mask = (uint8_t)BSP_D50A_FAULT_OVERCURRENT;
-    dec = IIR_Safety_Evaluate(&st, &in);
-    assert(!dec.allow_motor_output);
-    assert((dec.stop_reason_mask & IIR_SAFETY_STOP_D50A_FAULT) != 0u);
-    assert(dec.rgb_mode == IIR_RGB_MODE_WARN_YELLOW);
-    in.d50a_alarm_mask = 0u;
 
     /* PE4 E-stop, UART watchdog timeout, and battery undervoltage Fail-Closed checks.
      * PE4 急停、USART3 看门狗超时与电池严重欠压故障安全停机校验。 */
@@ -180,53 +167,6 @@ static void test_icm20948_axis_mapping(void)
     assert(ros_min[2] == -99);
 }
 
-static void test_d50a_rs485_protocol(void)
-{
-    uint8_t req[BSP_D50A_FRAME_LEN];
-    BSP_D50A_BuildFrame(req, 0x01u, BSP_D50A_FUNC_READ_STATUS, 0u, 0u, 0u, 0u);
-    assert(req[0] == 0xAAu && req[1] == 0xAAu && req[2] == 0xAAu);
-    assert(req[3] == 0x01u && req[4] == BSP_D50A_FUNC_READ_STATUS);
-    assert(req[9] == 0xBBu && req[12] == 0xBBu);
-
-    /* Construct 0xA0 status reply: alarm=0x0E (bit0 overcurrent active-LOW), M1=125 (1.25A), M2=-50 (-0.50A).
-     * 构造 0xA0 应答帧：alarm=0x0E（过流保护触发），M1=125（1.25 A），M2=-50（-0.50 A）。 */
-    const int16_t m2_raw = (int16_t)-50;
-    uint8_t reply[BSP_D50A_FRAME_LEN];
-    BSP_D50A_BuildFrame(reply,
-                        0x01u,
-                        0x0Eu,
-                        0x00u,
-                        125u,
-                        (uint8_t)(((uint16_t)m2_raw >> 8u) & 0xFFu),
-                        (uint8_t)((uint16_t)m2_raw & 0xFFu));
-
-    BSP_D50A_RxParser parser;
-    memset(&parser, 0, sizeof(parser));
-    uint8_t parsed_frame[BSP_D50A_FRAME_LEN];
-    assert(!BSP_D50A_FeedRxByte(&parser, 0x55u, parsed_frame));
-    assert(!BSP_D50A_FeedRxByte(&parser, 0xAAu, parsed_frame));
-    assert(!BSP_D50A_FeedRxByte(&parser, 0x11u, parsed_frame)); /* False partial sync resets */
-    bool got = false;
-    for (size_t i = 0u; i < sizeof(reply); ++i) {
-        got = BSP_D50A_FeedRxByte(&parser, reply[i], parsed_frame);
-    }
-    assert(got);
-
-    BSP_D50A_Telemetry tel;
-    memset(&tel, 0, sizeof(tel));
-    assert(BSP_D50A_ParseResponse(parsed_frame, 0x01u, true, &tel));
-    assert(tel.online);
-    assert(tel.fault_mask == (uint8_t)BSP_D50A_FAULT_OVERCURRENT);
-    assert(tel.m1_current_ma == 1250);
-    assert(tel.m2_current_ma == -500);
-
-    /* Parse 0xA3 temperature response: M1=42 C, M2=45 C.
-     * 解析 0xA3 温度查询应答帧：M1=42 摄氏度，M2=45 摄氏度。 */
-    uint8_t temp_reply[BSP_D50A_FRAME_LEN];
-    BSP_D50A_BuildFrame(temp_reply, 0x01u, BSP_D50A_FUNC_READ_TEMP, 0u, 42u, 0u, 45u);
-    assert(BSP_D50A_ParseResponse(temp_reply, 0x01u, false, &tel));
-    assert(tel.m1_temp_c == 42u && tel.m2_temp_c == 45u);
-}
 
 static void test_can_auto_dock_logic(void)
 {
@@ -696,7 +636,7 @@ int main(void)
     test_hcsr04_math_and_median();
     test_hcsr04_open_space_and_fault_debounce();
     test_icm20948_axis_mapping();
-    test_d50a_rs485_protocol();
+
     test_can_auto_dock_logic();
     test_dock_motion_requires_permission();
     test_ir_permission_tracks_target_and_expiry();

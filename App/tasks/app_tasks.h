@@ -54,9 +54,6 @@ typedef struct {
      *  电机 D 正交编码器 TIM5 句柄。 */
     TIM_HandleTypeDef *htim_enc_d;
 
-    /** USART2 handle wired to SP485EEN for D50A driver monitoring (PD5/PD6).
-     *  连接 SP485EEN 监控 D50A 电机驱动器的 USART2 句柄（PD5/PD6）。 */
-    UART_HandleTypeDef *huart2_d50a;
 
     /** USART3 handle connected to Orange Pi host bridge (c50c_uart3).
      *  连接上位机 Orange Pi（c50c_uart3）的 USART3 句柄。 */

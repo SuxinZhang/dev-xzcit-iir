@@ -187,20 +187,6 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart)
          * 中断抢占优先级设为 5，满足 FreeRTOS 系统可屏蔽最高中断优先级约束。 */
         HAL_NVIC_SetPriority(USART3_IRQn, 5, 0);
         HAL_NVIC_EnableIRQ(USART3_IRQn);
-    } else if (huart->Instance == USART2) {
-        __HAL_RCC_USART2_CLK_ENABLE();
-        __HAL_RCC_GPIOD_CLK_ENABLE();
 
-        /* Configure PD5 (USART2_TX) and PD6 (USART2_RX) wired to SP485EEN for D50A telemetry.
-         * 配置连接至 SP485EEN 芯片的 PD5（TX）与 PD6（RX），用于 D50A 驱动器监控。 */
-        gpio.Pin = IIR_D50A_TX_Pin | IIR_D50A_RX_Pin;
-        gpio.Mode = GPIO_MODE_AF_PP;
-        gpio.Pull = GPIO_PULLUP;
-        gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
-        gpio.Alternate = GPIO_AF7_USART2;
-        HAL_GPIO_Init(IIR_D50A_TX_GPIO_Port, &gpio);
-
-        HAL_NVIC_SetPriority(USART2_IRQn, 5, 0);
-        HAL_NVIC_EnableIRQ(USART2_IRQn);
     }
 }

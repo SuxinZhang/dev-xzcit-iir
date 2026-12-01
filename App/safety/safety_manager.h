@@ -19,9 +19,6 @@ extern "C" {
  *  默认电池严重欠压停机保护阈值（20500 mV）。 */
 #define IIR_SAFETY_DEFAULT_UNDERVOLT_MV 20500u
 
-/** Active-HIGH D50A RS485 protection fault mask bits (bits 0..3).
- *  D50A 驱动器 RS485 保护故障掩码（高电平有效：过流/过温/过压/欠压）。 */
-#define IIR_SAFETY_D50A_FAULT_MASK 0x0Fu
 
 /**
  * @brief Bitmask flags written to status_frame.stop_flag to report local lockout causes.
@@ -142,9 +139,6 @@ typedef struct {
      *  经滑动滤波的当前电池电压，单位为毫伏（mV）。 */
     uint16_t battery_mv;
 
-    /** Active-HIGH D50A RS485 protection alarm mask (bits 0..3).
-     *  D50A 驱动器 RS485 保护报警掩码（位 0..3 高电平有效）。 */
-    uint8_t d50a_alarm_mask;
 
     /** True when auto-docking IR control is actively executing.
      *  当前正处于 CAN 自动回充红外对接控制态时为 true。 */

@@ -101,7 +101,7 @@ IIR_SafetyDecision IIR_Safety_Evaluate(const IIR_SafetyState *state,
                             state->remote_sos_active ||
                             inputs->physical_sos_pressed;
     const bool undervolt = (inputs->battery_mv < state->undervolt_mv);
-    const bool d50a_fault = ((inputs->d50a_alarm_mask & IIR_SAFETY_D50A_FAULT_MASK) != 0u);
+
     const bool uart_timeout = inputs->uart_timed_out;
 
     uint8_t stop_mask = (uint8_t)IIR_SAFETY_STOP_NONE;
@@ -117,9 +117,7 @@ IIR_SafetyDecision IIR_Safety_Evaluate(const IIR_SafetyState *state,
     if (undervolt) {
         stop_mask |= (uint8_t)IIR_SAFETY_STOP_UNDERVOLT;
     }
-    if (d50a_fault) {
-        stop_mask |= (uint8_t)IIR_SAFETY_STOP_D50A_FAULT;
-    }
+
     if (inputs->host_stopped) {
         stop_mask |= (uint8_t)IIR_SAFETY_STOP_HOST;
     }
@@ -128,8 +126,8 @@ IIR_SafetyDecision IIR_Safety_Evaluate(const IIR_SafetyState *state,
     dec.sos_active = sos_active;
     dec.allow_motor_output = (stop_mask == (uint8_t)IIR_SAFETY_STOP_NONE);
 
-    /* Encode protocol_v3_ext safety_flags bitmask (bit0=SOS, bit1=PE4, bit2=UART, bit3=UV, bit4=D50A).
-     * 按照 protocol_v3_ext 契约编码 safety_flags 字段，供 11 字节扩展遥测帧上报。 */
+    /* Encode protocol_v3_ext safety_flags bitmask (bit0=SOS, bit1=PE4, bit2=UART, bit3=UV; bit4=D50A reserved=0).
+     * 按照 protocol_v3_ext 契约编码 safety_flags 字段，供 11 字节扩展遥测帧上报（bit4=D50A 保留恒 0）。 */
     uint8_t flags = 0u;
     if (sos_active) {
         flags |= (1u << 0);
@@ -143,9 +141,7 @@ IIR_SafetyDecision IIR_Safety_Evaluate(const IIR_SafetyState *state,
     if (undervolt) {
         flags |= (1u << 3);
     }
-    if (d50a_fault) {
-        flags |= (1u << 4);
-    }
+
     if (inputs->host_stopped) {
         flags |= (1u << 5);
     }
@@ -166,14 +162,14 @@ IIR_SafetyDecision IIR_Safety_Evaluate(const IIR_SafetyState *state,
         return dec;
     }
 
-    /* Priority 2: Hardware faults (PE4 E-stop, undervoltage, D50A protection alarm) warn yellow.
-     * 次高优先级：硬件故障（PE4 急停、严重欠压、D50A 保护故障）常亮/指示黄色告警。 */
-    if (pe4_estop || undervolt || d50a_fault) {
+    /* Priority 2: Hardware faults (PE4 E-stop, undervoltage) warn yellow.
+     * 次高优先级：硬件故障（PE4 急停、严重欠压）常亮/指示黄色告警。 */
+    if (pe4_estop || undervolt) {
         dec.rgb_mode = IIR_RGB_MODE_WARN_YELLOW;
         dec.rgb_red = true;
         dec.rgb_green = true;
         dec.rgb_blue = false;
-        dec.buzzer_active = state->remote_beep_active || undervolt || d50a_fault;
+        dec.buzzer_active = state->remote_beep_active || undervolt;
         return dec;
     }
 

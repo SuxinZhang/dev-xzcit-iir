@@ -88,11 +88,6 @@ void USART3_IRQHandler(void)
     HAL_UART_IRQHandler(&huart3);
 }
 
-void USART2_IRQHandler(void)
-{
-    /* USART2 RS485 D50A polling is disabled on PWM + INA/INB motor driver hardware.
-     * 实车使用纯 PWM + INA/INB 直流电机驱动板，停用 USART2 RS485 中断处理。 */
-}
 
 void TIM1_CC_IRQHandler(void)
 {

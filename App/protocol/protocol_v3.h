@@ -187,8 +187,8 @@ typedef struct {
      *  当前激活的安全锁存与停机标志位掩码。 */
     uint8_t safety_flags;
 
-    /** Normalized active-HIGH D50A RS485 fault mask (bit0=OC, bit1=OT, bit2=OV, bit3=UV, bit7=offline).
-     *  归一化高有效 D50A RS485 驱动器故障掩码（bit7 表示 RS485 离线）。 */
+    /** Reserved byte[8] (formerly D50A alarm mask); always 0x00 and offset unchanged to keep the wire protocol compatible.
+     *  保留字节 byte[8]（原 D50A 报警掩码）；恒为 0x00 且偏移不变，以保持线协议兼容。 */
     uint8_t d50a_alarm_mask;
 } IIR_ExtStatusFrame;
 

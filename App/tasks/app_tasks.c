@@ -214,9 +214,7 @@ static void control_task(void *arg)
             .uart_timed_out = IIR_Proto_WatchdogIsTimedOut(&s_cmd_wd, now_ms),
             .host_stopped = host_stopped,
             .battery_mv = bat_mv,
-            /* D50A RS485 polling is disabled on PWM + INA/INB driver hardware (reserved 0).
-             * 实车采用纯 PWM + INA/INB 驱动板，已停用 D50A RS485 轮询，故障掩码固定为 0。 */
-            .d50a_alarm_mask = 0u,
+
             .docking_active = dock_snap.allow_recharge && !dock_snap.charging,
             .now_ms = now_ms,
         };
