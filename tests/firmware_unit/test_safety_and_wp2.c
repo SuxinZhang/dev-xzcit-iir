@@ -229,6 +229,25 @@ static void test_ir_permission_tracks_target_and_expiry(void)
     assert(!BSP_CanDock_TargetPermitted(&st, 500u));
 }
 
+static void test_ir_alignment_reports_the_permitted_reverse_target(void)
+{
+    BSP_CanDock_State st = {0};
+    BSP_CanDock_SetEnabled(&st, true, -0.15f, 0.20f);
+    const uint8_t turn[8] = {0u, 0u, 0u, 0u, 0xffu, 0x38u, 0x04u, 0u};
+    BSP_CanDock_ParseFrame182(turn, &st);
+    assert(fabsf(st.red_vx_mps + 0.15f) < 1e-5f);
+    assert(fabsf(st.red_vz_rad_s + 0.20f) < 1e-5f);
+
+    float vx = 1.0f;
+    float wz = 1.0f;
+    BSP_CanDock_ComputeTwist(&st, 0.0f, 0.0f, false, &vx, &wz);
+    assert(vx == 0.0f && wz == 0.0f);
+    BSP_CanDock_PermitTarget(&st, st.target_generation, 100u);
+    BSP_CanDock_ComputeTwist(&st, 0.0f, 0.0f,
+                            BSP_CanDock_TargetPermitted(&st, 100u), &vx, &wz);
+    assert(vx == st.red_vx_mps && wz == st.red_vz_rad_s);
+}
+
 static void test_ir_target_is_invalidated_when_can_status_expires(void)
 {
     BSP_CanDock_State st = {0};
@@ -617,6 +636,7 @@ int main(void)
     test_can_auto_dock_logic();
     test_dock_motion_requires_permission();
     test_ir_permission_tracks_target_and_expiry();
+    test_ir_alignment_reports_the_permitted_reverse_target();
     test_ir_target_is_invalidated_when_can_status_expires();
     test_revoked_ir_target_remains_a_forced_stop();
     test_expired_ir_permission_keeps_host_motion_stopped();

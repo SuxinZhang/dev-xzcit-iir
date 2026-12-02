@@ -22,6 +22,7 @@
 
 #define DOCK_DEFAULT_VX_MPS    (-0.10f)
 #define DOCK_DEFAULT_VZ_RAD_S  0.20f
+#define DOCK_IR_ALIGNMENT_VX_MPS (-0.15f)
 #define DOCK_OFFLINE_MS        1000u
 #define DOCK_TARGET_DEBOUNCE_MS 150u
 
@@ -49,6 +50,15 @@ bool BSP_CanDock_StatusTimedOut(uint32_t last_rx_ms, uint32_t now_ms)
     return last_rx_ms != 0u && (uint32_t)(now_ms - last_rx_ms) > DOCK_OFFLINE_MS;
 }
 
+/* Include the alignment reverse component in the target before permission checks.
+ * 在检查运动许可前，将对齐时的倒车分量计入红外目标。 */
+static float dock_ir_target_vx(int16_t vx_mm_s, int16_t wz_mrad_s)
+{
+    return (vx_mm_s == 0 && wz_mrad_s != 0)
+        ? DOCK_IR_ALIGNMENT_VX_MPS
+        : (float)vx_mm_s / 1000.0f;
+}
+
 /* Apply a 0x182 status frame to the global state. Called from CAN1 RX0 IRQ.
  * 将 0x182 状态帧写入全局状态；由 CAN1 RX0 接收中断调用。
  * 对同在红外引导中的微调目标抖动做 150 ms 去抖；接触充电与红外丢失 0 ms 立即生效。 */
@@ -67,7 +77,7 @@ void BSP_CanDock_ApplyStatusFrame(const uint8_t data[8], uint32_t now_ms)
         const uint8_t l_b = (uint8_t)((sb >> 4u) & 0x01u);
         const uint8_t l_a = (uint8_t)((sb >> 5u) & 0x01u);
         const uint8_t red_sum = (uint8_t)(r_a + r_b + l_b + l_a);
-        const float tvx = (float)raw_vx / 1000.0f;
+        const float tvx = dock_ir_target_vx(raw_vx, raw_vz);
         const float tvz = (float)raw_vz / 1000.0f;
         if (!chg && red_sum != 0u) {
             if (tvx == s_dock_state.red_vx_mps && tvz == s_dock_state.red_vz_rad_s) {
@@ -136,7 +146,8 @@ void BSP_CanDock_ParseFrame182(const uint8_t data[8], BSP_CanDock_State *io_stat
     const uint8_t l_b = (uint8_t)((status_byte >> 4u) & 0x01u);
     const uint8_t l_a = (uint8_t)((status_byte >> 5u) & 0x01u);
     const uint8_t red_sum = (uint8_t)(r_a + r_b + l_b + l_a);
-    const float target_vx = (red_sum == 0u || charging != 0u) ? 0.0f : (float)raw_vx / 1000.0f;
+    const float target_vx = (red_sum == 0u || charging != 0u) ? 0.0f
+        : dock_ir_target_vx(raw_vx, raw_vz);
     const float target_vz = (red_sum == 0u || charging != 0u) ? 0.0f : (float)raw_vz / 1000.0f;
     const bool ir_present_changed = ((red_sum != 0u) != (io_state->red_state != 0u));
     if (target_vx != io_state->red_vx_mps || target_vz != io_state->red_vz_rad_s ||
@@ -159,8 +170,8 @@ void BSP_CanDock_ParseFrame182(const uint8_t data[8], BSP_CanDock_State *io_stat
         io_state->red_vx_mps = 0.0f;
         io_state->red_vz_rad_s = 0.0f;
     } else {
-        io_state->red_vx_mps = (float)raw_vx / 1000.0f;
-        io_state->red_vz_rad_s = (float)raw_vz / 1000.0f;
+        io_state->red_vx_mps = target_vx;
+        io_state->red_vz_rad_s = target_vz;
         /* Hand off from host pre-dock approach to precision infrared guidance once IR hits.
          * 一旦检测到有效四路红外对接信号，自动退出上位机巡航接管并移交红外闭环精对接。 */
         io_state->nav_walk = false;
@@ -204,12 +215,7 @@ void BSP_CanDock_ComputeTwist(const BSP_CanDock_State *state,
     }
 
     if (state->red_state != 0u && ir_permitted) {
-        /* Add -0.10 m/s backing speed during pure in-place IR alignment turns (vx=0, wz!=0)
-         * so 4WD skid-steer overcomes static friction immediately and glides into the dock.
-         * 纯原地红外微调（vx=0, wz!=0）时叠加 -0.10 m/s 倒车速度，确保四轮差速立即起转并平滑入桩。 */
-        *out_vx_mps = (state->red_vx_mps == 0.0f && state->red_vz_rad_s != 0.0f)
-            ? -0.10f
-            : state->red_vx_mps;
+        *out_vx_mps = state->red_vx_mps;
         *out_vz_rad_s = state->red_vz_rad_s;
     } else if (state->red_state == 0u && state->nav_walk) {
         *out_vx_mps = host_vx_mps;
