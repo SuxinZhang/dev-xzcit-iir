@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Bridge the unified camera pipeline into the MediaMTX camera path.
 
-The node subscribes to /image_raw/compressed and feeds an ffmpeg child that
+The node subscribes to /image_raw/compressed and feeds an encoder process that
 encodes H.264 and pushes RTSP to the loopback MediaMTX camera path, so the
 browser pulls video through MediaMTX WHEP while the capture device stays
 owned by the single unified pipeline.
 
 把统一相机管道接入 MediaMTX camera 路径。节点订阅 /image_raw/compressed，
-喂给 ffmpeg 子进程编码 H.264 并向本机 MediaMTX camera 路径推送 RTSP；
+喂给编码子进程转为 H.264 并向本机 MediaMTX camera 路径推送 RTSP；
 浏览器经 MediaMTX WHEP 拉流，采集设备仍归唯一统一管道所有。
 """
 
+import os
 import signal
 import subprocess
 import time
@@ -32,13 +33,23 @@ RTSP_URL = 'rtsp://127.0.0.1:8554/camera'
 # 限速：无论相机发布频率如何，桥固定按 10 fps 喂帧。
 FRAME_INTERVAL = 0.1
 
-# Software H.264 is the encoding path on this board: the V4L2 mem2mem wrapper is
-# present in ffmpeg but reports "Could not find a valid device" (the RK3588
-# encoder node is not a standard V4L2 M2M device), so 720p@10fps runs on
-# libx264 veryfast/zerolatency at about 0.6 core.
-# 本板以软件 H.264 编码：ffmpeg 虽带 V4L2 mem2mem 封装，但报
-# "Could not find a valid device"（RK3588 编码节点并非标准 V4L2 M2M 设备），
-# 故 720p@10fps 走 libx264 veryfast/zerolatency，约占用 0.6 个核。
+ENCODER_COMMANDS = {
+    'software': [
+        'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error',
+        '-framerate', '10', '-f', 'mjpeg', '-fflags', 'nobuffer', '-i', 'pipe:0',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency',
+        '-pix_fmt', 'yuv420p', '-g', '10', '-r', '10',
+        '-an', '-f', 'rtsp', '-rtsp_transport', 'tcp', RTSP_URL,
+    ],
+    'rockchip': [
+        'gst-launch-1.0', '-q', 'fdsrc', 'fd=0', 'do-timestamp=true',
+        # Set the JPEG feed rate before the parser negotiates its output caps.
+        # 在 JPEG 解析器协商输出格式前声明输入帧率。
+        '!', 'image/jpeg,framerate=10/1', '!', 'jpegparse', '!', 'mppjpegdec',
+        '!', 'mpph264enc', 'profile=baseline', 'gop=10', 'bps=1600000',
+        '!', 'h264parse', '!', 'rtspclientsink', 'protocols=tcp', f'location={RTSP_URL}',
+    ],
+}
 
 # The unified camera node publishes with BEST_EFFORT reliability, so a default
 # (RELIABLE) subscription never matches and receives no frames; video tolerates
@@ -53,12 +64,16 @@ SUB_QOS = QoSProfile(
 
 
 class CameraRtspBridge(Node):
-    """Feed throttled JPEG frames to an ffmpeg RTSP publisher child.
-    把限速后的 JPEG 帧喂给 ffmpeg RTSP 发布子进程。
+    """Feed throttled JPEG frames to an RTSP publisher child.
+    把限速后的 JPEG 帧喂给 RTSP 发布子进程。
     """
 
     def __init__(self):
         super().__init__('camera_rtsp_bridge')
+        encoder = os.environ.get('IIR_CAMERA_ENCODER', 'software')
+        if encoder not in ENCODER_COMMANDS:
+            raise ValueError(f'Unsupported IIR_CAMERA_ENCODER: {encoder}')
+        self.encoder_command = ENCODER_COMMANDS[encoder]
         self.proc = None
         self.last = 0.0
         self.stopping = False
@@ -74,22 +89,8 @@ class CameraRtspBridge(Node):
         self.stopping = True
 
     def _spawn(self):
-        # All-literal argv: nothing user-controlled enters the child command
-        # line; the RTSP address matches the hard-coded render.py binding.
-        # 全字面量 argv：命令行不含任何用户可控输入；RTSP 地址与 render.py
-        # 硬编码绑定一致。
         self.proc = subprocess.Popen(
-            ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error',
-             # The pipe carries raw JPEGs with no timestamps: declare the real
-             # feed rate, otherwise mjpeg defaults to 25 fps and the published
-             # stream runs fast against actual frame delivery.
-             # 管道里是无时间戳的裸 JPEG：必须声明真实喂帧率，否则 mjpeg 默认为
-             # 25 fps，推流时间轴会比实际投递偏快。
-             '-framerate', '10', '-f', 'mjpeg', '-fflags', 'nobuffer', '-i', 'pipe:0',
-             '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency',
-             '-pix_fmt', 'yuv420p', '-g', '10', '-r', '10',
-             '-an', '-f', 'rtsp', '-rtsp_transport', 'tcp', RTSP_URL],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.encoder_command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
 
     def on_frame(self, msg):
         now = time.monotonic()
@@ -102,8 +103,8 @@ class CameraRtspBridge(Node):
             self.proc.stdin.write(msg.data)
             self.proc.stdin.flush()
         except (BrokenPipeError, ValueError, OSError):
-            # ffmpeg died (transport reset or bad frame); respawn on next frame.
-            # ffmpeg 已退出（传输中断或坏帧）；下一帧时重新拉起。
+            # The encoder exited; respawn on the next frame.
+            # 编码子进程已退出；下一帧时重新拉起。
             self.proc = None
 
     def run(self):

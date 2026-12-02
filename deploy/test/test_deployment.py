@@ -52,6 +52,10 @@ class DeploymentTest(unittest.TestCase):
         self.assertIn("RTSP_URL = 'rtsp://127.0.0.1:8554/camera'", bridge)
         self.assertIn("'libx264'", bridge)
         self.assertIn("'-tune', 'zerolatency'", bridge)
+        self.assertIn("'IIR_CAMERA_ENCODER'", bridge)
+        self.assertIn("'mppjpegdec'", bridge)
+        self.assertIn("'mpph264enc'", bridge)
+        self.assertIn("'rtspclientsink'", bridge)
         # Publish mode must not start while a pull-mode upstream owns the path.
         # 拉流上游占用该路径时，发布模式不得启动。
         self.assertIn('IIR_CAMERA_UPSTREAM', unit)
