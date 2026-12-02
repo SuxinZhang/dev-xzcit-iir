@@ -154,7 +154,7 @@ pub(crate) fn tick_once() {
     hub.license_tick();
     hub.manual_tick();
     hub.session_tick();
-    // 2) 手动命令对账（manual_zero 派发点：350ms 心跳超时与 timed 到期
+    // 2) 手动命令对账（manual_zero 派发点：550ms 心跳超时与 timed 到期
     //    都发生在 manual_tick 里清 owner，这里按意图差量发零——旧实现
     //    tick→_stop 在停车瞬间立即发零，manual_forward.py:199-210→159-174）。
     flush_manual_cmd();

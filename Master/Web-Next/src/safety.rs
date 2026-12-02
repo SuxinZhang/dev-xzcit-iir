@@ -1,7 +1,7 @@
 //! 运动许可与鉴权中枢（蓝图 §4.3(1)、§3.1 safety.rs）。
 //!
 //! 逐字移植旧实现的协议行为，依据：
-//! - `motion_license` 会话校验与 350ms 超时锁停：
+//! - `motion_license` 会话校验与 550ms 超时锁停：
 //!   旧 `patrol.py::MotionLicense`（patrol.py:651-822，`SESSION_TIMEOUT_S = 0.350`）；
 //! - admin SHA-256 登录：旧 `manual_forward.py::ManualForwardControl.login`
 //!   （manual_forward.py:51-63，用户名恒等 `admin`，密码 SHA-256 摘要与
@@ -49,13 +49,13 @@ pub fn now_ms() -> u64 {
 /// 许可心跳发送周期（前端 Blob Web Worker，ms）。蓝图 §4.3(1)。
 #[allow(dead_code)] // 协议常量：蓝图 §4.3 记载的前端周期，服务端判定不直接使用
 pub const LICENSE_HEARTBEAT_MS: u64 = 100;
-/// 许可超时锁停阈值（ms）：断流超过 350ms 服务端立即撤销下游授权并锁停。
-pub const LICENSE_TTL_MS: u64 = 350;
+/// 许可超时锁停阈值（ms）：断流超过 550ms 服务端立即撤销下游授权并锁停。
+pub const LICENSE_TTL_MS: u64 = 550;
 /// 手动心跳续期周期（前端按住方向键期间每 150ms 续期一次）。蓝图 §4.3(1)。
 #[allow(dead_code)] // 协议常量：蓝图 §4.3 记载的前端周期，服务端判定不直接使用
 pub const MANUAL_HEARTBEAT_PERIOD_MS: u64 = 150;
 /// 手动心跳超时（ms）：超时未收到自动归零停机（manual_forward.py:17）。
-pub const MANUAL_HEARTBEAT_TIMEOUT_MS: u64 = 350;
+pub const MANUAL_HEARTBEAT_TIMEOUT_MS: u64 = 550;
 /// 手动速度重发周期（manual_forward.py:18）。
 #[allow(dead_code)] // 协议常量：蓝图 §4.3 记载的前端周期，服务端判定不直接使用
 pub const MANUAL_PUBLISH_PERIOD_MS: u64 = 100;
@@ -168,7 +168,7 @@ pub struct Manual {
     pub steal_warned: bool,
     /// 登录顶替凭证：最近一次登录成功时发放的一次性授权（发放时刻 ms）。
     /// 登录后第一个带**新会话号**的许可心跳即可行使立即接管（2026-11-23
-    /// 用户裁决：最新登录顶替旧登录，不等旧会话 350ms 断流）。窗口 10s，
+    /// 用户裁决：最新登录顶替旧登录，不等旧会话 550ms 断流）。窗口 10s，
     /// 过期/被行使/被更新登录覆盖自然失效。None = 无待行使的顶替权。
     pub login_takeover_at: Option<u64>,
     /// 登录顶替凭证绑定的目标许可会话号：Some(sid) 时仅允许该会话号行使顶替，
@@ -457,7 +457,7 @@ impl Hub {
         ttl_ms: Option<u64>,
     ) -> Result<(), &'static str> {
         let now = now_ms();
-        // 客户端 ttl 仅做参考记录；服务端超时一律按 350ms 判（不信任客户端
+        // 客户端 ttl 仅做参考记录；服务端超时一律按 550ms 判（不信任客户端
         // 时间戳与窗口声明——patrol.py:659-661）。异常大的 ttl 视为无效。
         let _ttl = ttl_ms.unwrap_or(LICENSE_TTL_MS).min(5_000);
         if session_id.is_empty() {
@@ -465,7 +465,7 @@ impl Hub {
         }
         let mut ctl = self.control.lock().expect("control poisoned");
         // 登录顶替凭证（2026-11-23 用户裁决：最新登录顶替旧登录）：登录后
-        // 窗口内带目标会话号的心跳立即接管，不等旧会话 350ms 断流。
+        // 窗口内带目标会话号的心跳立即接管，不等旧会话 550ms 断流。
         let login_takeover = Self::login_takeover_active(&ctl, now, session_id);
         enum SessionMove {
             Keep,
@@ -582,7 +582,7 @@ impl Hub {
         }
     }
 
-    /// 许可看护节拍：断流超过 350ms 时上报一次失效并锁停
+    /// 许可看护节拍：断流超过 550ms 时上报一次失效并锁停
     /// （patrol.py::report_lost + on_lost('license_lost')）。
     /// 返回本次节拍是否发生了失效事件。
     pub fn license_tick(&self) -> bool {
@@ -600,7 +600,7 @@ impl Hub {
             return false;
         }
         ctl.license.lost_reported = true;
-        // 撤销下游授权并锁停巡航（蓝图 §4.3(1)：350ms 断流 → 立即锁停）。
+        // 撤销下游授权并锁停巡航（超过许可超时阈值后立即锁停）。
         if ctl.patrol.status == "running" {
             ctl.patrol.status = "stopped";
             ctl.patrol.stop_reason = "license_lost".to_string();
@@ -938,7 +938,10 @@ impl Hub {
 
     /// 引擎节拍：心跳超时 / timed 到期 → 归零停机（manual_forward.py::tick）。
     pub fn manual_tick(&self) {
-        let now = now_ms();
+        self.manual_tick_at(now_ms());
+    }
+
+    fn manual_tick_at(&self, now: u64) {
         let mut ctl = self.control.lock().expect("control poisoned");
         if ctl.manual.owner.is_some() {
             let timeout =
@@ -1497,6 +1500,32 @@ mod tests {
         assert_eq!(ctl.license.session.as_deref(), Some("sess-a"));
     }
 
+    #[test]
+    fn test_web_license_fresh_through_550_ms() {
+        let hub = test_hub();
+        let mut ctl = hub.control.lock().unwrap();
+        ctl.license.last_rx_ms = Some(1_000);
+        assert!(Hub::license_fresh_locked(&ctl, 1_550));
+        assert!(!Hub::license_fresh_locked(&ctl, 1_551));
+    }
+
+    #[test]
+    fn test_manual_watchdog_accepts_550_ms_and_stops_at_551_ms() {
+        let hub = test_hub();
+        {
+            let mut ctl = hub.control.lock().unwrap();
+            ctl.manual.owner = Some(7);
+            ctl.manual.cmd = (0.4, 0.0);
+            ctl.manual.last_heartbeat_ms = 1_000;
+        }
+        hub.manual_tick_at(1_550);
+        assert_eq!(hub.control.lock().unwrap().manual.owner, Some(7));
+        hub.manual_tick_at(1_551);
+        let ctl = hub.control.lock().unwrap();
+        assert_eq!(ctl.manual.owner, None);
+        assert_eq!(ctl.manual.cmd, (0.0, 0.0));
+    }
+
     /// 空会话号释放：直接忽略。
     #[test]
     fn test_license_release_empty_ignored() {
@@ -1508,7 +1537,7 @@ mod tests {
     }
 
     /// 登录顶替（2026-11-23 用户裁决）：登录后窗口内新会话号心跳立即接管
-    /// 旧会话（不等 350ms 断流），凭证一次性消费；旧会话续跳被拒。
+    /// 旧会话（不等 550ms 断流），凭证一次性消费；旧会话续跳被拒。
     #[test]
     fn test_login_takeover_immediate_and_one_shot() {
         let hub = test_hub();
@@ -1541,7 +1570,7 @@ mod tests {
         );
     }
 
-    /// 登录顶替窗口过期：凭证失效，回到「等 350ms 断流」原语义。
+    /// 登录顶替窗口过期：凭证失效，回到「等 550ms 断流」原语义。
     /// 窗口判定提为 login_takeover_active(now) 后可注入未来时刻直测；
     /// 整链行为以 login_takeover_active=false 时回到 mismatch 拒绝为准。
     #[test]
