@@ -36,6 +36,7 @@ jobs:
             --version "${GITHUB_REF_NAME#v}" \
             --firmware build/stm32-diff-release/xzcit_iir_diff.bin \
             --master-bundle Master/Web-Next/target/release/web_next \
+            --master-deploy-dir deploy \
             --output "xzcit-iir-ota-${GITHUB_REF_NAME#v}.tar.gz"
       - name: Upload package artifact
         uses: actions/upload-artifact@v4

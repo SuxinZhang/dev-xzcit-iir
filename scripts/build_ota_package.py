@@ -44,8 +44,42 @@ def _artifact(staging: Path, source: Path, relative: str, version: str,
     return entry
 
 
+def _is_gzip(path: Path) -> bool:
+    """Return True when the file starts with the gzip magic bytes.
+    判断文件是否以 gzip 魔数开头。
+    """
+    with path.open('rb') as stream:
+        return stream.read(2) == b'\x1f\x8b'
+
+
+def _host_bundle(work: Path, binary: Path, deploy_dir: Path) -> Path:
+    """Build the inner host release archive HostUpdater expects.
+    构造 HostUpdater 期望的主机内层发布包。
+
+    Layout: the deploy tree plus the gateway binary at the path deploy scripts
+    resolve at runtime. The required entry deploy/health.sh is validated before
+    returning so a broken bundle never reaches the manifest.
+    布局：deploy 目录树以及起停脚本运行时解析的网关二进制路径；返回前校验必需
+    条目 deploy/health.sh，保证坏包不会进入清单。
+    """
+    health = deploy_dir / 'health.sh'
+    if not health.is_file():
+        raise FileNotFoundError(f'missing required deploy entry: {health}')
+    work.mkdir(parents=True, exist_ok=True)
+    bundle = work / 'xzcit_iir_master.tar.gz'
+    with tarfile.open(bundle, 'w:gz') as tar:
+        tar.add(deploy_dir, arcname='deploy')
+        tar.add(binary, arcname='Master/Web-Next/target/release/web_next')
+    with tarfile.open(bundle, 'r:gz') as tar:
+        if 'deploy/health.sh' not in tar.getnames():
+            raise ValueError('inner host bundle missing deploy/health.sh')
+    return bundle
+
+
 def build_package(output: Path, version: str, *, firmware: Path | None = None,
-                  master_bundle: Path | None = None, model: Path | None = None,
+                  master_bundle: Path | None = None,
+                  master_deploy_dir: Path | None = None,
+                  model: Path | None = None,
                   labels: Path | None = None) -> Path:
     """Create a release archive and return its path.
     创建发布归档并返回路径。
@@ -57,7 +91,19 @@ def build_package(output: Path, version: str, *, firmware: Path | None = None,
         if firmware:
             artifacts['firmware'] = _artifact(staging, firmware, 'firmware/xzcit_iir_diff.bin', version)
         if master_bundle:
-            artifacts['master_bundle'] = _artifact(staging, master_bundle, 'master/xzcit_iir_master.tar.gz', version)
+            if master_bundle.name.endswith('.tar.gz') and _is_gzip(master_bundle):
+                with tarfile.open(master_bundle, 'r:gz') as tar:
+                    if 'deploy/health.sh' not in tar.getnames():
+                        raise ValueError('master bundle missing deploy/health.sh')
+                source = master_bundle
+            elif master_deploy_dir is not None:
+                source = _host_bundle(Path(temp) / 'host', master_bundle, master_deploy_dir)
+            else:
+                raise ValueError(
+                    '--master-bundle must be a gzip tar (with deploy/health.sh); '
+                    'pass --master-deploy-dir to wrap a raw binary')
+            artifacts['master_bundle'] = _artifact(
+                staging, source, 'master/xzcit_iir_master.tar.gz', version)
         if model:
             extra = {}
             if labels:
@@ -90,12 +136,14 @@ def main() -> int:
     parser.add_argument('--version', required=True)
     parser.add_argument('--firmware')
     parser.add_argument('--master-bundle')
+    parser.add_argument('--master-deploy-dir')
     parser.add_argument('--model')
     parser.add_argument('--labels')
     args = parser.parse_args()
     build_package(Path(args.output), args.version,
                   firmware=Path(args.firmware) if args.firmware else None,
                   master_bundle=Path(args.master_bundle) if args.master_bundle else None,
+                  master_deploy_dir=Path(args.master_deploy_dir) if args.master_deploy_dir else None,
                   model=Path(args.model) if args.model else None,
                   labels=Path(args.labels) if args.labels else None)
     return 0
