@@ -10,6 +10,7 @@
                      sequence@44, memory@48, m.offset@52, length@56
 """
 
+from array import array
 import os
 import fcntl
 import mmap
@@ -349,7 +350,9 @@ class CameraNode(Node):
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = self.frame_id
         msg.format = 'jpeg'
-        msg.data = data
+        # Use the ROS message's uint8 array fast path for captured JPEG bytes.
+        # 采集到的 JPEG 字节通过 ROS 消息的 uint8 数组快速路径赋值。
+        msg.data = array('B', data)
         self.pub.publish(msg)
 
     def log_stats(self):

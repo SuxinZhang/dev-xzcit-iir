@@ -3,6 +3,7 @@
 用假 V4L2Camera 驱动真实节点代码，不碰 /dev/video*。
 """
 
+from array import array
 import time as _time
 import types
 
@@ -86,6 +87,8 @@ class TestStartup:
         for _ in range(3):
             node.poll()
         assert len(published(node)) == 3
+        for msg in published(node):
+            assert msg.data == array('B', FakeCam.instances[0].payload)
 
     def test_open_failure_does_not_crash(self, monkeypatch, clock):
         FakeCam.instances = []
