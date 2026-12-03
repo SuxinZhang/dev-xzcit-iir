@@ -47,9 +47,12 @@ class DeploymentTest(unittest.TestCase):
         self.assertNotIn('/dev/video', bridge)
         self.assertNotIn('cv2', bridge)
         self.assertNotIn('v4l2', bridge)
-        # The push target is the loopback MediaMTX camera path.
-        # 推流目标是环回 MediaMTX camera 路径。
-        self.assertIn("RTSP_URL = 'rtsp://127.0.0.1:8554/camera'", bridge)
+        # The push target defaults to the loopback MediaMTX camera path; prefs
+        # may override it, so the default lives in the pure rotation helper.
+        # 推流目标默认为环回 MediaMTX camera 路径；偏好可覆盖，故默认值放在纯旋转辅助模块。
+        rotation = (DEPLOY / 'camera_rotation.py').read_text(encoding='utf-8')
+        self.assertIn("DEFAULT_PUBLISH_URL = 'rtsp://127.0.0.1:8554/camera'", rotation)
+        self.assertIn('resolve_publish_url', bridge)
         self.assertIn("'libx264'", bridge)
         self.assertIn("'-tune', 'zerolatency'", bridge)
         self.assertIn("'IIR_CAMERA_ENCODER'", bridge)
