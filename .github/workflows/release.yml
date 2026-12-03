@@ -38,8 +38,8 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            gcc-arm-none-eabi binutils-arm-none-eabi cmake ninja-build \
-            musl-tools gcc-aarch64-linux-gnu rsync
+            gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi \
+            cmake ninja-build rsync
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -52,8 +52,7 @@ jobs:
           cmake --build --preset stm32-diff-release
 
       - name: Build Web-Next (aarch64 musl)
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
+
         run: |
           set -euo pipefail
           cargo build --release \
