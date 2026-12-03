@@ -30,7 +30,8 @@ fi
 "$IIR_PYTHON" -m pip install --upgrade pip
 "$IIR_PYTHON" -m pip install \
     -r "$root/Master/Gateway/requirements.txt" \
-    -r "$root/Master/OTA/requirements.txt"
+    -r "$root/Master/OTA/requirements.txt" \
+    -r "$root/Master/BLE/requirements.txt"
 "$IIR_PYTHON" - <<'PY'
 import fastapi
 import uvicorn

@@ -40,6 +40,10 @@ class _FakeProvisioner:
         self.submitted.append(dict(cfg))
         return self.result
 
+    def mark_failed(self, code):
+        self.snapshot_value['state'] = 'failed'
+        self.snapshot_value['error'] = code
+
     def snapshot(self):
         return dict(self.snapshot_value)
 
@@ -163,6 +167,7 @@ def test_write_config_invalid_json_notifies_error(tmp_path):
         server._write_config(b'\x00not-a-json-object')
     assert provisioner.submitted == []
     assert json.loads(notify.call_args.args[1])['error'] == 'invalid_json'
+    assert provisioner.snapshot()['state'] == 'failed'
 
 
 def test_write_config_non_object_json_notifies_error(tmp_path):
@@ -187,6 +192,7 @@ def test_write_config_oversized_payload_notifies_error(tmp_path):
         server._write_config(b'\x00' + b'12345')
     assert provisioner.submitted == []
     assert json.loads(notify.call_args.args[1])['error'] == 'payload_too_large'
+    assert provisioner.snapshot()['state'] == 'failed'
 
 
 def test_write_config_passes_token_to_verifier(tmp_path):

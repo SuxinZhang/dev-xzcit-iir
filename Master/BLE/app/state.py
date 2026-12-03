@@ -70,6 +70,15 @@ class Provisioner:
         thread.start()
         return True, None
 
+    def mark_failed(self, code: str) -> None:
+        """Force the machine into ``failed`` for a rejected payload.
+        因载荷被拒而强制进入 ``failed`` 状态。
+        """
+        with self._lock:
+            self._state = 'failed'
+            self._error = code
+        self._publish()
+
     def _connect(self, cfg: dict) -> None:
         try:
             ok, error = self._connector(cfg)

@@ -380,21 +380,28 @@ class GattServer:
         result['error'] = code
         self.notify(CHAR_PROV_RESULT_UUID, encode_result(result))
 
+    def _fail(self, code: str) -> None:
+        """Drive the state machine to ``failed`` and notify the result.
+        将状态机置为 ``failed`` 并通知结果。
+        """
+        self._provisioner.mark_failed(code)
+        self.notify(CHAR_PROV_RESULT_UUID, encode_result(self._provisioner.snapshot()))
+
     def _write_config(self, value: bytes) -> None:
         try:
             payload = self._assembler.feed(value)
         except PayloadTooLarge:
-            self._notify_error('payload_too_large')
+            self._fail('payload_too_large')
             return
         except FragmentError:
-            self._notify_error('invalid_json')
+            self._fail('invalid_json')
             return
         if payload is None:
             return
         try:
             cfg = parse_config(payload)
         except InvalidJson:
-            self._notify_error('invalid_json')
+            self._fail('invalid_json')
             return
 
         token = cfg.get('token')

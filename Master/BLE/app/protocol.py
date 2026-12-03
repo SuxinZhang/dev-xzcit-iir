@@ -72,12 +72,15 @@ class ChunkAssembler:
         接收一个分片，在末片时返回完整载荷。
         """
         if not chunk:
+            self.reset()
             raise FragmentError('empty fragment')
         flag = chunk[0]
         if flag not in (_FLAG_MORE, _FLAG_LAST):
+            self.reset()
             raise FragmentError('invalid fragment flag')
         body = chunk[1:]
         if not body:
+            self.reset()
             raise FragmentError('empty fragment body')
         if len(self._buffer) + len(body) > self._max_payload:
             # Reset so a rejected oversized write cannot poison the next one.

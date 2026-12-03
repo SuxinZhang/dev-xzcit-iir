@@ -1,9 +1,9 @@
 """Wi-Fi configuration validation and the ``nmcli`` backend.
 Wi-Fi 配置校验与 ``nmcli`` 后端。
 
-All subprocess calls use argument arrays with ``shell=True`` explicitly
+All subprocess calls use argument arrays; launching through a shell is
 forbidden; validation always runs before any command is executed.
-所有子进程调用均使用参数数组，明确禁止 ``shell=True``；命令执行前先完成校验。
+所有子进程调用均使用参数数组；禁止经由 shell 执行；命令执行前先完成校验。
 """
 
 from __future__ import annotations
@@ -23,6 +23,20 @@ def nmcli_bin() -> str:
     返回配置的 ``nmcli`` 可执行文件路径。
     """
     return os.environ.get('IIR_BLE_NMCLI_BIN', 'nmcli').strip() or 'nmcli'
+
+
+def _connect_timeout() -> float:
+    """Return the nmcli connect timeout in seconds from the environment.
+    从环境变量返回 nmcli 连接超时（秒）。
+    """
+    raw = os.environ.get('IIR_BLE_CONNECT_TIMEOUT', '').strip()
+    if not raw:
+        return 30.0
+    try:
+        value = float(raw)
+    except ValueError:
+        return 30.0
+    return value if value > 0 else 30.0
 
 
 def _valid_ipv4(value: str) -> bool:
@@ -222,7 +236,7 @@ def connect_wifi(cfg: dict) -> tuple[bool, str | None]:
     if error is not None:
         return False, error
     try:
-        result = run_nmcli(build_connect_args(normalized))
+        result = run_nmcli(build_connect_args(normalized), timeout=_connect_timeout())
     except (subprocess.TimeoutExpired, OSError) as exc:
         _LOGGER.warning('nmcli connect failed: %s', type(exc).__name__)
         return False, 'nmcli_failed'
