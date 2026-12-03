@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 android {
@@ -58,6 +59,15 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // Phase 1 REST / WS transport and JSON codec.
+    // Phase 1 REST / WS 传输与 JSON 编解码。
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
+
+    // Encrypted storage for the admin token; alpha pinned for minSdk26/targetSdk35.
+    // 管理员 Token 的加密存储；锁定 alpha 版本以兼容 minSdk26/targetSdk35。
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     val composeBom = platform("androidx.compose:compose-bom:2024.06.00")
     implementation(composeBom)
