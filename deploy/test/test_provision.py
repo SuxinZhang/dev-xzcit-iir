@@ -39,6 +39,11 @@ REQUIRED_ENV_KEYS = frozenset({
     "IIR_ASR_SOURCE", "IIR_TLS_CERT", "IIR_TLS_KEY", "IIR_ADMIN_TOKEN",
     "IIR_INTERACTION_TOKEN", "IIR_MEDIA_AUTH_SECRET",
     "OPI_WEB_PASSWORD_SHA256", "OPI_BRIDGE_TOKEN",
+    # Core-service variables added by C-WP5ENV@1.
+    # C-WP5ENV@1 补全的核心服务变量。
+    "IIR_WEB_BIN", "IIR_LAN_DOMAIN", "IIR_MEDIAMTX_CONFIG",
+    "IIR_CAMERA_UPSTREAM", "IIR_WEB_BRIDGE", "IIR_RTSP_BASE",
+    "IIR_MEDIAMTX_HTTP_BASE", "IIR_WEB_ORIGIN",
 })
 DEFAULT_CONFIG = {
     "hostname": "iir-robot-01",
@@ -252,6 +257,20 @@ class ProvisionRobotDryRunTest(_ProvisionRobotCaseBase):
         self.assertIn("release 1.2.3", result.stdout)
 
         self.assertIn("wp5.env (redacted preview, not written)", result.stdout)
+        # C-WP5ENV@1: the redacted preview still shows these non-sensitive keys.
+        # C-WP5ENV@1：脱敏预览仍如实展示这些非敏感变量键。
+        for line in (
+            f"IIR_WEB_BIN={self.root}/current/Master/Web-Next/target/"
+            "aarch64-unknown-linux-musl/release/web_next",
+            "IIR_LAN_DOMAIN=iir-robot-01",
+            f"IIR_MEDIAMTX_CONFIG={self.config_dir}/mediamtx.json",
+            "IIR_CAMERA_UPSTREAM=",
+            "IIR_WEB_BRIDGE=",
+            "IIR_RTSP_BASE=rtsp://127.0.0.1:8554",
+            "IIR_MEDIAMTX_HTTP_BASE=http://127.0.0.1:8889",
+            "IIR_WEB_ORIGIN=https://iir-robot-01:8443",
+        ):
+            self.assertRegex(result.stdout, rf"(?m)^{re.escape(line)}$")
         self._assert_no_writes()
 
     def test_dry_run_redacts_tokens_and_plaintext_passwords(self):
@@ -593,6 +612,22 @@ class ProvisionRobotNonInteractiveTest(_ProvisionRobotCaseBase):
                          f"{self.root}/current/venv/bin/python")
         self.assertEqual(values["IIR_OTA_ROOT"], str(self.root))
         self.assertEqual(values["IIR_ASR_SOURCE"], "alsa_input.usb-iir")
+        # C-WP5ENV@1: core-service variables and their defaults.
+        # C-WP5ENV@1：核心服务变量及其默认值。
+        self.assertEqual(
+            values["IIR_WEB_BIN"],
+            f"{self.root}/current/Master/Web-Next/target/"
+            "aarch64-unknown-linux-musl/release/web_next")
+        self.assertEqual(values["IIR_LAN_DOMAIN"], "iir-robot-01")
+        self.assertEqual(values["IIR_MEDIAMTX_CONFIG"],
+                         f"{self.config_dir}/mediamtx.json")
+        self.assertEqual(values["IIR_CAMERA_UPSTREAM"], "")
+        self.assertEqual(values["IIR_WEB_BRIDGE"], "")
+        self.assertEqual(values["IIR_RTSP_BASE"], "rtsp://127.0.0.1:8554")
+        self.assertEqual(values["IIR_MEDIAMTX_HTTP_BASE"],
+                         "http://127.0.0.1:8889")
+        self.assertEqual(values["IIR_WEB_ORIGIN"],
+                         "https://iir-robot-01:8443")
         expected_hash = hashlib.sha256(b"Unit-Test-Pass-42").hexdigest()
         self.assertEqual(values["OPI_WEB_PASSWORD_SHA256"], expected_hash)
         for key in TOKEN_KEYS:
@@ -681,6 +716,39 @@ class ProvisionRobotNonInteractiveTest(_ProvisionRobotCaseBase):
                       "password wifi-secret-99 band bg", shim_log)
         self.assertIn("nmcli -t -f NAME,TYPE connection show --active", shim_log)
         self.assertIn("hostnamectl set-hostname iir-robot-01", shim_log)
+
+    def test_install_health_degrades_when_peripherals_missing(self):
+        bundle = self._make_bundle(with_install_scripts=True)
+        # Force the health gate to fail so the degradation branch is exercised.
+        # 强制健康门控失败，以验证外设缺失时的降级分支。
+        failing_health = bundle / "releases" / "1.2.3" / "deploy" / "health.sh"
+        failing_health.write_text(
+            "#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+        failing_health.chmod(0o755)
+        if Path("/dev/iir_lidar").exists():
+            self.skipTest("/dev/iir_lidar present; cannot force lidar miss")
+
+        # Shim lsusb to report no adapter so the lidar probe misses deterministically
+        # even on hosts with a real USB-UART adapter attached.
+        # 用桩让 lsusb 不报告适配器，保证 lidar 探测在装有真实 USB-UART 的宿主机上也确定性失败。
+        shim_dir = self.tmp / "lsusb-shim"
+        shim_dir.mkdir()
+        lsusb = shim_dir / "lsusb"
+        lsusb.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+        lsusb.chmod(0o755)
+
+        config = self._write_config()
+        env = self._system_shims()
+        env["PATH"] = f"{shim_dir}{os.pathsep}{env['PATH']}"
+
+        result = self._run(*self._non_interactive_args(
+            bundle, config, "--skip-flash"), extra_env=env)
+
+        self._assert_exit(result, 0)
+        self.assertIn("WARN usb_lidar", result.stdout)
+        self.assertIn("peripherals not attached; skipping full health gate",
+                      result.stderr)
+        self.assertIn("run deploy/health.sh after wiring", result.stderr)
 
     def test_wheelhouse_fallback_builds_venv_with_pip_no_index(self):
         wheel_manifest = self._manifest(with_venv=False)

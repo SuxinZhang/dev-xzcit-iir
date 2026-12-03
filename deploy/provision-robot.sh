@@ -55,6 +55,12 @@ BRIDGE_TOKEN=""
 TLS_CERT=""
 TLS_KEY=""
 
+# Peripheral probe results captured by step_precheck and consumed by install_health
+# to decide whether a failing health gate is fatal (hardware wired) or degradable.
+# 预检记录的外设探测结果，供 install_health 判断健康门控失败是致命还是可降级。
+PB_SERIAL_OK=0
+PB_LIDAR_OK=0
+
 log() { printf '[%s] %s\n' "$PROG" "$*"; }
 warn() { printf '[%s] WARN: %s\n' "$PROG" "$*" >&2; }
 err() { printf '[%s] ERROR: %s\n' "$PROG" "$*" >&2; }
@@ -399,17 +405,22 @@ run_prechecks() {
 
     local dev
     if dev=$(first_glob '/dev/iir_chassis' '/dev/ttyUSB*' '/dev/ttyACM*'); then
+        PB_SERIAL_OK=1
         report_precheck PASS usb_serial "$dev"
     else
+        PB_SERIAL_OK=0
         report_precheck WARN usb_serial "no serial adapter detected"
     fi
 
     if dev=$(first_glob '/dev/iir_lidar'); then
+        PB_LIDAR_OK=1
         report_precheck PASS usb_lidar "$dev"
     elif command -v lsusb >/dev/null 2>&1 &&
         lsusb 2>/dev/null | grep -qiE 'cp210|ch34|ftdi|uart'; then
+        PB_LIDAR_OK=1
         report_precheck PASS usb_lidar "USB-UART lidar adapter present"
     else
+        PB_LIDAR_OK=0
         report_precheck WARN usb_lidar "no lidar adapter detected"
     fi
 
@@ -475,6 +486,14 @@ emit_wp5_env() {
         "IIR_DEPLOY_DIR=$ROOT/current/deploy" \
         "IIR_PYTHON=$ROOT/current/venv/bin/python" \
         "IIR_MEDIAMTX_BIN=$ROOT/current/third_party/mediamtx/mediamtx" \
+        "IIR_MEDIAMTX_CONFIG=$CONFIG_DIR/mediamtx.json" \
+        "IIR_CAMERA_UPSTREAM=${IIR_CAMERA_UPSTREAM:-}" \
+        "IIR_RTSP_BASE=${IIR_RTSP_BASE:-rtsp://127.0.0.1:8554}" \
+        "IIR_MEDIAMTX_HTTP_BASE=${IIR_MEDIAMTX_HTTP_BASE:-http://127.0.0.1:8889}" \
+        "IIR_WEB_BIN=$ROOT/current/Master/Web-Next/target/aarch64-unknown-linux-musl/release/web_next" \
+        "IIR_WEB_BRIDGE=${IIR_WEB_BRIDGE:-}" \
+        "IIR_LAN_DOMAIN=${IIR_LAN_DOMAIN:-${HOSTNAME_VAL}}" \
+        "IIR_WEB_ORIGIN=${IIR_WEB_ORIGIN:-https://${HOSTNAME_VAL}:8443}" \
         "IIR_CADDY_BIN=$ROOT/current/third_party/caddy/caddy" \
         "IIR_KWS_KEYWORDS=$CONFIG_DIR/kws/keywords.txt" \
         "IIR_ROS_SETUP=${IIR_ROS_SETUP:-/opt/ros/humble/setup.bash}" \
@@ -722,6 +741,14 @@ step_install_health() {
     fi
 
     if ! IIR_DEPLOY_DIR="$deploy_dir" bash "$deploy_dir/health.sh"; then
+        # A missing peripheral means a fresh board with nothing wired yet; keep the
+        # OTA rollback gate strict only when hardware is present, else degrade to WARN.
+        # 外设缺失说明是尚未接好外设的新车；仅在外设齐全时保持 OTA 回滚门控的严格语义，
+        # 否则降级为 WARN 并提示接好外设后复验。
+        if [ "$PB_SERIAL_OK" -eq 0 ] || [ "$PB_LIDAR_OK" -eq 0 ]; then
+            warn "peripherals not attached; skipping full health gate; run deploy/health.sh after wiring"
+            return 0
+        fi
         die 1 "health check failed; services are not all active"
     fi
     log "installation and health check completed"

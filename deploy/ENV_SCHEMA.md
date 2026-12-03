@@ -35,6 +35,7 @@
 | `IIR_ROS_SETUP` | run-gateway.sh / install.sh | 无（必填） | 是 | 无 |
 | `IIR_ROS_WS_SETUP` | run-gateway.sh | 无（必填） | 是 | 无 |
 | `IIR_MEDIAMTX_BIN` | install.sh | 无（必填） | 是 | 无 |
+| `IIR_MEDIAMTX_CONFIG` | mediamtx | `$CONFIG_DIR/mediamtx.json` | 否 | 无 |
 | `IIR_KWS_KEYWORDS` | install.sh（install-keywords.sh） | 无（必填） | 是 | 无 |
 | `IIR_WEB_BIN` | install.sh | 无（空时用预编译 web_next） | 否 | 无 |
 | `IIR_WEB_BRIDGE` | run-bridge.sh | 空（空=不启用 ROS Web 桥接，单元正常退出） | 否 | 无 |
