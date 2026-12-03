@@ -21,35 +21,45 @@ from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CompressedImage
 
+from camera_rotation import (
+    ffmpeg_filter_args, gst_flip_args, load_prefs, normalize_rotation, resolve_publish_url)
+
 TOPIC = '/image_raw/compressed'
 
-# Loopback push target; MediaMTX binds RTSP to 127.0.0.1:8554 (render.py), and
-# the anonymous loopback publish right is granted to its any user there.
-# 环回推流目标；MediaMTX 的 RTSP 绑定 127.0.0.1:8554（见 render.py），
-# 匿名环回推流权授予其 any 用户。
-RTSP_URL = 'rtsp://127.0.0.1:8554/camera'
+# Preference SSOT path shared with the Rust Web-Next backend.
+# 与 Rust Web-Next 后端共用的偏好 SSOT 路径。
+PREFS_PATH = os.environ.get('IIR_PREFS_FILE', '/opt/iir/shared/state/robot_prefs.json')
 
 # Throttle: the bridge feeds 10 fps regardless of the camera publish rate.
 # 限速：无论相机发布频率如何，桥固定按 10 fps 喂帧。
 FRAME_INTERVAL = 0.1
 
-ENCODER_COMMANDS = {
-    'software': [
-        'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error',
-        '-framerate', '10', '-f', 'mjpeg', '-fflags', 'nobuffer', '-i', 'pipe:0',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency',
-        '-pix_fmt', 'yuv420p', '-g', '10', '-r', '10',
-        '-an', '-f', 'rtsp', '-rtsp_transport', 'tcp', RTSP_URL,
-    ],
-    'rockchip': [
-        'gst-launch-1.0', '-q', 'fdsrc', 'fd=0', 'do-timestamp=true',
-        # Set the JPEG feed rate before the parser negotiates its output caps.
-        # 在 JPEG 解析器协商输出格式前声明输入帧率。
-        '!', 'image/jpeg,framerate=10/1', '!', 'jpegparse', '!', 'mppjpegdec',
-        '!', 'mpph264enc', 'profile=baseline', 'gop=10', 'bps=1600000',
-        '!', 'h264parse', '!', 'rtspclientsink', 'protocols=tcp', f'location={RTSP_URL}',
-    ],
-}
+def _build_encoder_commands(rotation, url):
+    """Build encoder commands with source-side rotation and publish URL.
+    依据源头旋转与推流地址构建编码命令。
+    """
+    gst_flip = gst_flip_args(rotation)
+    gst_parts = (['!'] + gst_flip) if gst_flip else []
+    return {
+        'software': [
+            'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error',
+            '-framerate', '10', '-f', 'mjpeg', '-fflags', 'nobuffer', '-i', 'pipe:0',
+            *ffmpeg_filter_args(rotation),
+            '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency',
+            '-pix_fmt', 'yuv420p', '-g', '10', '-r', '10',
+            '-an', '-f', 'rtsp', '-rtsp_transport', 'tcp', url,
+        ],
+        'rockchip': [
+            'gst-launch-1.0', '-q', 'fdsrc', 'fd=0', 'do-timestamp=true',
+            # Set the JPEG feed rate before the parser negotiates its output caps.
+            # 在 JPEG 解析器协商输出格式前声明输入帧率。
+            '!', 'image/jpeg,framerate=10/1', '!', 'jpegparse', '!', 'mppjpegdec',
+            *gst_parts,
+            '!', 'mpph264enc', 'profile=baseline', 'gop=10', 'bps=1600000',
+            '!', 'h264parse', '!', 'rtspclientsink', 'protocols=tcp',
+            f'location={url}',
+        ],
+    }
 
 # The unified camera node publishes with BEST_EFFORT reliability, so a default
 # (RELIABLE) subscription never matches and receives no frames; video tolerates
@@ -70,10 +80,14 @@ class CameraRtspBridge(Node):
 
     def __init__(self):
         super().__init__('camera_rtsp_bridge')
+        prefs = load_prefs(PREFS_PATH)
+        rotation = normalize_rotation(prefs.get('camera_rotation_deg', 180))
+        url = resolve_publish_url(prefs.get('rtsp_publish_url', ''))
+        commands = _build_encoder_commands(rotation, url)
         encoder = os.environ.get('IIR_CAMERA_ENCODER', 'software')
-        if encoder not in ENCODER_COMMANDS:
+        if encoder not in commands:
             raise ValueError(f'Unsupported IIR_CAMERA_ENCODER: {encoder}')
-        self.encoder_command = ENCODER_COMMANDS[encoder]
+        self.encoder_command = commands[encoder]
         self.proc = None
         self.last = 0.0
         self.stopping = False

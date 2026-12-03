@@ -873,6 +873,12 @@ impl Hub {
         let now = now_ms();
         let m = &mut ctl.manual;
         m.cmd = (*x_sign * speed, *z_sign * speed);
+        // Mirror manual steering only; nav/auto paths never read prefs.
+        // 仅镜像手动转向；导航/自动路径从不读取偏好。
+        m.cmd.1 = crate::prefs::steer_wz(
+            m.cmd.1,
+            crate::prefs::global().snapshot().manual_steer_invert,
+        );
         m.speed = speed;
         m.direction = direction.to_string();
         m.owner = Some(conn);

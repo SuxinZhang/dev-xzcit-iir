@@ -10,6 +10,7 @@ mod interaction;
 mod logging;
 mod mic;
 mod netinfo;
+mod prefs;
 mod ros;
 mod safety;
 mod speaker;
@@ -296,6 +297,88 @@ async fn api_wslog(headers: HeaderMap) -> impl IntoResponse {
     )
 }
 
+/// Shared admin authentication for settings endpoints (fail-closed).
+/// 设置接口共享的管理员鉴权辅助（fail-closed）。
+fn require_admin(headers: &HeaderMap, body: &[u8]) -> bool {
+    extract_verify_token(headers, body).is_some_and(|t| safety::global().verify_admin_token(&t))
+}
+
+/// JSON + no-store response headers reused by the settings endpoints.
+/// 设置接口复用的 JSON + no-store 响应头。
+const JSON_HEADERS: [(header::HeaderName, &str); 2] = [
+    (header::CONTENT_TYPE, "application/json"),
+    (header::CACHE_CONTROL, NO_STORE),
+];
+
+/// `GET /api/settings/prefs`: return the current preference snapshot.
+/// `GET /api/settings/prefs`：返回当前偏好快照。
+async fn api_prefs_get(headers: HeaderMap) -> impl IntoResponse {
+    if !require_admin(&headers, &[]) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            JSON_HEADERS,
+            r#"{"ok":false,"error":"unauthorized"}"#.to_string(),
+        );
+    }
+    let prefs = prefs::global().snapshot();
+    let body = serde_json::json!({ "ok": true, "prefs": prefs }).to_string();
+    (StatusCode::OK, JSON_HEADERS, body)
+}
+
+/// `PUT /api/settings/prefs`: validate, persist, and smooth-reload the camera
+/// bridge when rotation or publish URL changed.
+/// `PUT /api/settings/prefs`：校验并持久化，相机旋转/推流地址变更时平滑重载相机桥。
+async fn api_prefs_put(headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    if !require_admin(&headers, &body) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            JSON_HEADERS,
+            r#"{"ok":false,"error":"unauthorized"}"#.to_string(),
+        );
+    }
+    let patch: prefs::PrefsPatch = match serde_json::from_slice(&body) {
+        Ok(p) => p,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                JSON_HEADERS,
+                r#"{"ok":false,"error":"invalid_body","message":"请求体格式错误"}"#.to_string(),
+            );
+        }
+    };
+    let before = prefs::global().snapshot();
+    let updated = match prefs::global().update(patch) {
+        Ok(p) => p,
+        Err(code) => {
+            let message = match code.as_str() {
+                "invalid_rotation" => "摄像头旋转角度必须为 0/90/180/270",
+                "invalid_web_port" => "Web 端口必须在 1024-65535 之间",
+                "invalid_rtsp_url" => "RTSP 推流地址非法",
+                _ => "参数非法",
+            };
+            let body = serde_json::json!({
+                "ok": false, "error": code, "message": message,
+            })
+            .to_string();
+            return (StatusCode::BAD_REQUEST, JSON_HEADERS, body);
+        }
+    };
+    let camera_changed = before.camera_rotation_deg != updated.camera_rotation_deg
+        || before.rtsp_publish_url != updated.rtsp_publish_url;
+    let mut payload = serde_json::json!({ "ok": true, "prefs": updated });
+    if camera_changed {
+        let reload = match std::process::Command::new("systemctl")
+            .args(["--user", "try-restart", "iir-camera-bridge.service"])
+            .status()
+        {
+            Ok(status) if status.success() => "ok",
+            _ => "failed",
+        };
+        payload["camera_reload"] = serde_json::Value::String(reload.to_string());
+    }
+    (StatusCode::OK, JSON_HEADERS, payload.to_string())
+}
+
 #[tokio::main]
 async fn main() {
     logging::init_from_env();
@@ -338,6 +421,10 @@ async fn main() {
         .route("/api/auth/verify", post(api_auth_verify))
         .route("/api/state", get(api_state))
         .route("/api/wslog", get(api_wslog))
+        .route(
+            "/api/settings/prefs",
+            get(api_prefs_get).put(api_prefs_put),
+        )
         .route("/favicon.ico", get(favicon))
         .route(
             "/styles/tokens.css",
