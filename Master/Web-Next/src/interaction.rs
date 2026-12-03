@@ -75,14 +75,28 @@ pub fn enabled() -> bool {
 }
 
 /// Enforce the configured browser origin before a WebSocket upgrade.
-/// 在 WebSocket 升级前校验配置的浏览器来源。
+/// Accept same-origin requests (Origin authority == request Host) or the exact
+/// configured `IIR_WEB_ORIGIN`. 在 WebSocket 升级前校验浏览器来源：允许同源
+/// （Origin 授权部分等于请求 Host）或精确匹配配置的 `IIR_WEB_ORIGIN`。
 pub fn origin_allowed(headers: &HeaderMap) -> bool {
-    match SERVICE.get() {
-        None => true,
-        Some(service) => {
-            headers.get("origin").and_then(|v| v.to_str().ok()) == Some(&service.origin)
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    let host = headers.get("host").and_then(|v| v.to_str().ok());
+    if let (Some(o), Some(h)) = (origin, host) {
+        if origin_authority(o).is_some_and(|a| a.eq_ignore_ascii_case(h)) {
+            return true;
         }
     }
+    match SERVICE.get() {
+        None => true,
+        Some(service) => origin == Some(service.origin.as_str()),
+    }
+}
+
+/// Extract the `host[:port]` authority from a browser `Origin` header value.
+/// 从浏览器 `Origin` 头中提取 `host[:port]` 授权部分（去掉 `scheme://` 与 `/path`）。
+fn origin_authority(origin: &str) -> Option<&str> {
+    let (_scheme, rest) = origin.split_once("://")?;
+    Some(rest.split('/').next().unwrap_or(rest))
 }
 
 fn required<'a>(msg: &'a Value, field: &str) -> Result<&'a str, String> {
@@ -266,6 +280,62 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn headers(origin: Option<&str>, host: Option<&str>) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        if let Some(o) = origin {
+            map.insert("origin", o.parse().unwrap());
+        }
+        if let Some(h) = host {
+            map.insert("host", h.parse().unwrap());
+        }
+        map
+    }
+
+    #[test]
+    fn same_origin_allowed_for_ip_and_domain() {
+        // Origin authority == Host: IP:port / 域名 / .local 同源均放行。
+        assert!(origin_allowed(&headers(
+            Some("https://10.11.125.157:8443"),
+            Some("10.11.125.157:8443"),
+        )));
+        assert!(origin_allowed(&headers(
+            Some("https://robot.local:8443"),
+            Some("robot.local:8443"),
+        )));
+        // 大小写不敏感。
+        assert!(origin_allowed(&headers(
+            Some("https://ROBOT.LOCAL:8443"),
+            Some("robot.local:8443"),
+        )));
+    }
+
+    #[test]
+    fn cross_site_origin_is_not_same_origin() {
+        // 跨站 Origin 的授权部分不等于 Host：同源判定不通过（走旧精确回退）。
+        assert_ne!(
+            origin_authority("https://evil.example"),
+            Some("robot.local")
+        );
+        assert_ne!(
+            origin_authority("https://evil.example:8443"),
+            Some("robot.local:8443")
+        );
+    }
+
+    #[test]
+    fn origin_authority_parsing() {
+        assert_eq!(
+            origin_authority("https://10.11.125.157:8443"),
+            Some("10.11.125.157:8443")
+        );
+        assert_eq!(
+            origin_authority("https://robot.local/some/path?q=1"),
+            Some("robot.local")
+        );
+        // 缺少 scheme 的非法 Origin。
+        assert_eq!(origin_authority("null"), None);
     }
 
     #[tokio::test]

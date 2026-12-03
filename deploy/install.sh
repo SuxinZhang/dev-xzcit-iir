@@ -44,6 +44,10 @@ if [ "${IIR_STRICT_FRESH_INSTALL:-0}" = "1" ]; then
     done
 fi
 test "$($IIR_MEDIAMTX_BIN --version)" = v1.11.3
+# The OTA agent runs as the login user and cannot create /var/lib/iir-ota; pre-create
+# its state dirs in a user-writable location so iir-ota-agent can start (port 8090).
+# OTA agent 以登录用户运行，无法创建 /var/lib/iir-ota；预建用户可写的状态目录，保证 agent(8090) 能启动。
+mkdir -p "$HOME/.cache/iir-ota/packages" "$HOME/.cache/iir-ota/work"
 venv_dir=$(dirname "$(dirname "$IIR_PYTHON")")
 if [ ! -x "$IIR_PYTHON" ]; then
     python3 -m venv "$venv_dir"
@@ -56,7 +60,7 @@ bash "$IIR_DEPLOY_DIR/install-python-deps.sh"
 # 对 BLE 配网包做编译检查，使语法错误在部署阶段失败，而不是等到
 # iir-ble-prov.service 启动时才暴露。
 python3 -m compileall -q "$root/Master/BLE"
-"$IIR_PYTHON" -m pip install aiohttp numpy sherpa-onnx piper-tts "$root/Master/ROS/ros2_ws/src/iir_interaction"
+"$IIR_PYTHON" -m pip install --index-url "${IIR_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}" aiohttp numpy sherpa-onnx piper-tts "$root/Master/ROS/ros2_ws/src/iir_interaction"
 # piper-tts' console script has gone missing from the venv while the package
 # stayed installed (seen on the board); the audio service spawns `piper` by name,
 # so guarantee the wrapper exists next to the interpreter.
@@ -118,6 +122,12 @@ systemctl --user disable --now c50c-monitor.timer 2>/dev/null || true
 # Enable iir-ota-agent.service independently so it remains reachable outside iir.target.
 # 独立启用并启动 iir-ota-agent.service，确保其完全独立于 iir.target 保持在线。
 systemctl --user enable --now iir-ota-agent.service
+# Enable the core resident services so a fresh install starts the web/media stack
+# without waiting for an explicit iir.target activation; enable only (no --now) and
+# tolerate per-unit failure so missing peripherals never abort the install.
+# 显式启用核心常驻服务，使首装无需等待 iir.target 激活即可启动 Web/媒体栈；
+# 仅 enable（不 --now）且单条失败容错，避免外设缺失中断安装。
+systemctl --user enable iir-gateway.service iir-web.service iir-web-bridge.service iir-https.service iir-mediamtx.service || true
 # Check systemd --user linger for cold-boot startup without interactive login; try enabling or print sudo hint.
 # 检查 systemd --user linger 状态以确保无登录冷启动；未开启时尝试开启或输出 sudo 开启提示。
 linger_state=$(loginctl show-user "$target_user" -p Linger 2>/dev/null | awk -F= '/^Linger=/{print $2}' || true)
@@ -127,4 +137,9 @@ if [ "$linger_state" != "yes" ]; then
             "$target_user" "$target_user" >&2
     fi
 fi
+# Enable mDNS (avahi) so <hostname>.local resolves even after DHCP/IP changes;
+# tolerate failure (missing hostname or no systemd) without aborting install.
+# 启用 mDNS（avahi），使 <hostname>.local 在 DHCP/IP 变化后仍可解析；
+# 失败容错（hostname 未设或无 systemd），不中断安装。
+systemctl enable --now avahi-daemon 2>/dev/null || sudo systemctl enable --now avahi-daemon 2>/dev/null || true
 printf '%s\n' 'iir-ota-agent.service enabled independently. Review wp5.env and enable iir.target explicitly.'

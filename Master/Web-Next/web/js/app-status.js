@@ -407,7 +407,7 @@
     [['ov-n-cam', 'camera_node'], ['ov-n-lidar', 'lidar_node'],
      ['ov-n-chassis', 'chassis_status_node'], ['ov-n-uart3', 'c50c_uart3_node']].forEach(function (pair) {
       var v = nodes[pair[1]];
-      setB($(pair[0]), v == null ? '—' : (NODE_STATE_TEXT[v] || v), v === 'online' ? true : v === 'offline' ? false : null);
+      setB($(pair[0]), NODE_STATE_TEXT[v] || '离线', v === 'online');
     });
     // 超声波按设备看健康（不显示米数）：正常/锁存/故障
     var usd = st.drive_safety && st.drive_safety.ultrasonic;
@@ -575,8 +575,7 @@
     [['sn-cam-st', 'camera_node'], ['sn-lidar-st', 'lidar_node'],
      ['sn-ch-st', 'chassis_status_node']].forEach(function (pair) {
       var v = (st.nodes || {})[pair[1]];
-      setB($(pair[0]), v == null ? '—' : (NODE_STATE_TEXT[v] || v),
-        v === 'online' ? true : v === 'offline' ? false : null);
+      setB($(pair[0]), NODE_STATE_TEXT[v] || '离线', v === 'online');
     });
     var audio = st.audio;
     var spkOn = !!(audio && typeof audio === 'object' && audio.speaker);

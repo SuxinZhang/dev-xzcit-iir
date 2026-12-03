@@ -229,7 +229,11 @@ download_raw() {
     local url=$1 dest=$2
     mkdir -p "$(dirname "$dest")"
     log "download $url"
-    "$CURL_BIN" -fSL -C - --retry 5 "${PROXY_ARGS[@]}" -o "$dest" "$url" \
+    # Small manifests (SHA256SUMS/.sha256) change per release; always refetch fresh
+    # instead of resuming a stale partial (avoids HTTP 416 on shrunk/changed content).
+    # 小清单（SHA256SUMS/.sha256）随版本变化，每次全量重下而非续传旧残留（避免内容变化导致 416）。
+    rm -f "$dest" "$dest.part"
+    "$CURL_BIN" -fSL --retry 5 "${PROXY_ARGS[@]}" -o "$dest" "$url" \
         || die 1 "download failed: $url"
 }
 
@@ -237,6 +241,12 @@ download_verified() {
     local url=$1 dest=$2 expected=$3
     local part="${dest}.part"
     mkdir -p "$(dirname "$dest")"
+    # Reuse an already-complete download (e.g. assets reused across reinstalls/versions).
+    # 已存在且校验一致的目标直接复用（如跨重装/跨版本复用 assets 大包），避免重复下载与 -C - 416。
+    if [ -f "$dest" ] && [ "$(sha256_file "$dest")" = "$expected" ]; then
+        log "reuse existing verified $(basename "$dest")"
+        return 0
+    fi
     log "download $url"
     "$CURL_BIN" -fSL -C - --retry 5 "${PROXY_ARGS[@]}" -o "$part" "$url" \
         || die 1 "download failed: $url"
@@ -261,13 +271,47 @@ check_platform() {
     [ "$arch" = "aarch64" ] || die 3 "unsupported architecture: ${arch:-unknown} (need aarch64)"
 }
 
+# Ensure a tuna ROS 2 apt source and keyring exist when ros-humble-ros-base is
+# not yet installable. Idempotent: probe first, and only write deb822 + key when
+# the package candidate is missing. Paths are env-overridable for hermetic tests.
+# 当 ros-humble-ros-base 尚不可安装时，确保 tuna ROS 2 源与 keyring 就绪。
+# 幂等：先探测，仅在候选缺失时写 deb822 源与 key；路径可经环境变量覆盖便于测试。
+ensure_ros_apt_source() {
+    local keyring="${IIR_ROS_KEYRING:-/etc/apt/keyrings/ros-archive-keyring.gpg}"
+    local keyring_dir="${IIR_ROS_KEYRING_DIR:-/etc/apt/keyrings}"
+    local sources_file="${IIR_ROS_SOURCES:-/etc/apt/sources.list.d/ros2.sources}"
+
+    if apt-cache policy ros-humble-ros-base 2>/dev/null | grep -q 'Candidate: [0-9]'; then
+        log "ros-humble-ros-base already installable from an existing apt source; skipping"
+        return 0
+    fi
+
+    log "configuring tuna ROS 2 apt source (deb822)"
+    sudo mkdir -p "$keyring_dir"
+    if [ ! -s "$keyring" ]; then
+        "$CURL_BIN" -fSL --retry 5 "${PROXY_ARGS[@]}" \
+            "https://ghproxy.net/https://raw.githubusercontent.com/ros/rosdistro/master/ros.key" \
+            | sudo tee "$keyring" >/dev/null \
+            || die 1 "failed to fetch ROS apt keyring"
+    fi
+    sudo tee "$sources_file" >/dev/null <<EOF
+Types: deb
+URIs: https://mirrors.tuna.tsinghua.edu.cn/ros2/ubuntu
+Suites: jammy
+Components: main
+Architectures: arm64
+Signed-By: $keyring
+EOF
+    sudo apt-get update
+}
+
 install_deps() {
     if [ "$DRY_RUN" = "1" ] || [ "$SKIP_DEPS" = "1" ]; then
         return 0
     fi
     local packages=(
         python3-colcon-common-extensions python3-venv stm32flash whiptail
-        pulseaudio openssl
+        pulseaudio openssl avahi-daemon avahi-utils
         ros-humble-ros-base ros-humble-nav2-core ros-humble-nav2-costmap-2d
         ros-humble-nav2-util ros-humble-nav2-regulated-pure-pursuit-controller
         ros-humble-pluginlib ros-humble-angles ros-humble-tf2
@@ -286,6 +330,7 @@ install_deps() {
         return 0
     fi
     log "installing missing packages: ${missing[*]}"
+    ensure_ros_apt_source
     sudo apt-get update
     sudo apt-get install -y "${missing[@]}"
 }
