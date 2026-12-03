@@ -27,8 +27,9 @@ test -f "$venv_dir/pyvenv.cfg" || {
 if ! "$IIR_PYTHON" -m pip --version >/dev/null 2>&1; then
     "$IIR_PYTHON" -m ensurepip --upgrade
 fi
-"$IIR_PYTHON" -m pip install --upgrade pip
-"$IIR_PYTHON" -m pip install \
+pip_index_url="${IIR_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
+"$IIR_PYTHON" -m pip install --index-url "$pip_index_url" --upgrade pip
+"$IIR_PYTHON" -m pip install --index-url "$pip_index_url" \
     -r "$root/Master/Gateway/requirements.txt" \
     -r "$root/Master/OTA/requirements.txt"
 "$IIR_PYTHON" - <<'PY'

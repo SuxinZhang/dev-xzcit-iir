@@ -121,6 +121,8 @@ class BootstrapGithubTestCase(unittest.TestCase):
         curl.write_text(STUB_CURL, encoding="utf-8")
         curl.chmod(0o755)
 
+        (self.stub_src / "ros.key").write_bytes(b"fake-ros-key\n")
+
         self.ota_sha, self.fw_sha = self._make_ota()
         self.assets_sha = self._make_assets()
         self._write_sums()
@@ -167,6 +169,39 @@ class BootstrapGithubTestCase(unittest.TestCase):
         value = assets_sha if assets_sha is not None else self.assets_sha
         (self.stub_src / f"{ASSETS_NAME}.sha256").write_text(
             f"{value}  {ASSETS_NAME}\n", encoding="utf-8")
+
+    def _write_dep_shims(self, candidate: str) -> None:
+        """Install dpkg/apt-cache/sudo/apt-get shims for a hermetic install_deps.
+
+        为 install_deps 提供 dpkg/apt-cache/sudo/apt-get 桩，避免真实网络或 apt。
+        """
+        dpkg = self.stub_bin / "dpkg"
+        dpkg.write_text(textwrap.dedent("""\
+            #!/usr/bin/env bash
+            # Only the avahi packages look missing so install_deps reaches the
+            # apt-update path without pretending the whole stack is absent.
+            case "${2:-}" in
+                avahi-daemon|avahi-utils) exit 1 ;;
+                *) exit 0 ;;
+            esac
+        """), encoding="utf-8")
+        dpkg.chmod(0o755)
+
+        apt_cache = self.stub_bin / "apt-cache"
+        apt_cache.write_text(
+            "#!/usr/bin/env bash\nprintf '%s\\n' " + repr(candidate) + "\n",
+            encoding="utf-8")
+        apt_cache.chmod(0o755)
+
+        sudo = self.stub_bin / "sudo"
+        sudo.write_text("#!/usr/bin/env bash\nexec \"$@\"\n", encoding="utf-8")
+        sudo.chmod(0o755)
+
+        apt_get = self.stub_bin / "apt-get"
+        apt_get.write_text(
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"apt-get $*\" >> \"${APT_LOG:?}\"\n",
+            encoding="utf-8")
+        apt_get.chmod(0o755)
 
     # --- runner -------------------------------------------------------------
 
@@ -282,6 +317,50 @@ class BootstrapGithubTestCase(unittest.TestCase):
         marker = self.provision_marker.read_text(encoding="utf-8").splitlines()
         self.assertIn("--bundle-dir", marker)
         self.assertIn(str(self.bundle), marker)
+
+    def test_ros_source_skipped_when_package_already_installable(self) -> None:
+        self._write_dep_shims("  Candidate: 1.4.2-1ubuntu1")
+        keyring = self.tmp / "ros-keyring.gpg"
+        sources = self.tmp / "ros2.sources"
+        result = self._run(
+            "--version", VERSION, "--mode", "auto",
+            extra_env={
+                "IIR_BOOTSTRAP_SKIP_DEPS": "0",
+                "IIR_ROS_KEYRING": keyring,
+                "IIR_ROS_KEYRING_DIR": self.tmp / "keyrings",
+                "IIR_ROS_SOURCES": sources,
+                "APT_LOG": self.tmp / "apt.log",
+            })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # A valid candidate must not trigger any ROS source/key write.
+        self.assertFalse(sources.exists())
+        self.assertFalse(keyring.exists())
+        self.assertNotIn("mirrors.tuna", result.stderr)
+
+    def test_ros_source_configured_when_candidate_missing(self) -> None:
+        self._write_dep_shims("  Candidate: (none)")
+        keyring = self.tmp / "ros-keyring.gpg"
+        sources = self.tmp / "ros2.sources"
+        apt_log = self.tmp / "apt.log"
+        result = self._run(
+            "--version", VERSION, "--mode", "auto",
+            extra_env={
+                "IIR_BOOTSTRAP_SKIP_DEPS": "0",
+                "IIR_ROS_KEYRING": keyring,
+                "IIR_ROS_KEYRING_DIR": self.tmp / "keyrings",
+                "IIR_ROS_SOURCES": sources,
+                "APT_LOG": apt_log,
+            })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        body = sources.read_text(encoding="utf-8")
+        self.assertIn("Types: deb", body)
+        self.assertIn("URIs: https://mirrors.tuna.tsinghua.edu.cn/ros2/ubuntu", body)
+        self.assertIn("Suites: jammy", body)
+        self.assertIn("Components: main", body)
+        self.assertIn("Architectures: arm64", body)
+        self.assertIn(f"Signed-By: {keyring}", body)
+        self.assertEqual(keyring.read_bytes(), b"fake-ros-key\n")
+        self.assertIn("apt-get update", apt_log.read_text(encoding="utf-8"))
 
     def test_upgrade_calls_ota_endpoints_without_leaking_token(self) -> None:
         (self.root / "current").mkdir()

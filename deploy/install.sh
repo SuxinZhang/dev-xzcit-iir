@@ -51,7 +51,7 @@ else
     printf 'Reusing existing virtual environment: %s\n' "$venv_dir" >&2
 fi
 bash "$IIR_DEPLOY_DIR/install-python-deps.sh"
-"$IIR_PYTHON" -m pip install aiohttp numpy sherpa-onnx piper-tts "$root/Master/ROS/ros2_ws/src/iir_interaction"
+"$IIR_PYTHON" -m pip install --index-url "${IIR_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}" aiohttp numpy sherpa-onnx piper-tts "$root/Master/ROS/ros2_ws/src/iir_interaction"
 # piper-tts' console script has gone missing from the venv while the package
 # stayed installed (seen on the board); the audio service spawns `piper` by name,
 # so guarantee the wrapper exists next to the interpreter.
@@ -128,4 +128,9 @@ if [ "$linger_state" != "yes" ]; then
             "$target_user" "$target_user" >&2
     fi
 fi
+# Enable mDNS (avahi) so <hostname>.local resolves even after DHCP/IP changes;
+# tolerate failure (missing hostname or no systemd) without aborting install.
+# 启用 mDNS（avahi），使 <hostname>.local 在 DHCP/IP 变化后仍可解析；
+# 失败容错（hostname 未设或无 systemd），不中断安装。
+systemctl enable --now avahi-daemon 2>/dev/null || sudo systemctl enable --now avahi-daemon 2>/dev/null || true
 printf '%s\n' 'iir-ota-agent.service enabled independently. Review wp5.env and enable iir.target explicitly.'
