@@ -13,6 +13,7 @@ mod netinfo;
 mod prefs;
 mod ros;
 mod safety;
+mod selftest;
 mod speaker;
 mod state;
 mod sysinfo;
@@ -379,6 +380,37 @@ async fn api_prefs_put(headers: HeaderMap, body: Bytes) -> impl IntoResponse {
     (StatusCode::OK, JSON_HEADERS, payload.to_string())
 }
 
+/// `POST /api/self-test`: run the four-item self-test in a blocking task.
+/// Never drives motors; per-item failures are reported in `items`, not as 500.
+/// `POST /api/self-test`：在阻塞任务中执行四项自检。绝不驱动电机；单项失败
+/// 体现在 `items` 中，不作为 500 返回。
+async fn api_self_test(headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    if !require_admin(&headers, &body) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            JSON_HEADERS,
+            r#"{"ok":false,"error":"unauthorized"}"#.to_string(),
+        );
+    }
+    let report = tokio::task::spawn_blocking(move || {
+        let deps = selftest::RealDeps;
+        selftest::run_with(&deps)
+    })
+    .await;
+    match report {
+        Ok(report) => {
+            let body = serde_json::to_string(&report)
+                .unwrap_or_else(|_| r#"{"ok":false,"items":[],"total_ms":0}"#.to_string());
+            (StatusCode::OK, JSON_HEADERS, body)
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            JSON_HEADERS,
+            r#"{"ok":false,"error":"internal"}"#.to_string(),
+        ),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     logging::init_from_env();
@@ -425,6 +457,7 @@ async fn main() {
             "/api/settings/prefs",
             get(api_prefs_get).put(api_prefs_put),
         )
+        .route("/api/self-test", post(api_self_test))
         .route("/favicon.ico", get(favicon))
         .route(
             "/styles/tokens.css",

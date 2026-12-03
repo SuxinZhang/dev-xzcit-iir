@@ -61,6 +61,7 @@
 | `OPI_WEB_FAKE` | Web-Next | 未设置（`1`=fake 模式） | 否 | 遗留 `OPI_` 前缀 |
 | `OPI_BOOT_MARKER` | Web-Next | 无 | 否 | 遗留 `OPI_` 前缀 |
 | `IIR_PREFS_FILE` | Web-Next / 相机桥 | `/opt/iir/shared/state/robot_prefs.json` | 否 | 无 |
+| `IIR_OTA_PROXY_ADDR` | Web-Next（自检 `POST /api/self-test` 的 OTA 可达性探测） | `127.0.0.1:8090` | 否 | 无 |
 | `IIR_WEB_ORIGIN` | Web-Next（interaction/WP5） | 无（必填，否则 WP5 初始化失败） | 是（启用互动时） | 无 |
 | `IIR_INTERACTION_TOKEN` | Web-Next（interaction/WP5） | 无 | 是（启用互动时） | 无 |
 | `IIR_MEDIA_AUTH_SECRET` | Web-Next / 媒体 | 无 | 是（媒体鉴权时） | 无 |
