@@ -701,21 +701,24 @@ impl Hub {
     // -- 手动控制（manual_forward.py 的移植） ------------------------------
 
     /// Verify an admin token or fallback SHA-256 passphrase in constant time.
-    /// 使用常数时间比较校验管理员令牌（未配置令牌时回退校验 OPI_WEB_PASSWORD_SHA256）。
+    /// 使用常数时间比较校验管理员令牌或口令 SHA-256 摘要，任一命中即通过。
+    /// Both comparisons always run (no early return) so timing does not leak
+    /// which credential matched. 两个比较都执行、不做提前返回，避免时序泄露。
     fn check_token_locked(ctl: &Control, token: &str) -> bool {
         if token.is_empty() {
             return false;
         }
+        let mut ok = false;
         if let Some(configured) = ctl.admin_token.as_deref() {
-            return ct_eq(token.as_bytes(), configured.as_bytes());
+            ok |= ct_eq(token.as_bytes(), configured.as_bytes());
         }
         if let Some(configured_sha) = ctl.password_sha256.as_deref() {
-            return ct_eq(
+            ok |= ct_eq(
                 sha256_hex(token.as_bytes()).as_bytes(),
                 configured_sha.as_bytes(),
             );
         }
-        false
+        ok
     }
 
     /// Public constant-time token verification for HTTP `/api/auth/verify`.
@@ -1656,11 +1659,11 @@ mod tests {
         assert!(hub.verify_admin_token("fallback-pass"));
         assert!(!hub.verify_admin_token("wrong"));
 
-        // Prefer admin_token when configured.
-        // 配置了 admin_token 时以 admin_token 为准。
+        // Token OR password-sha256 either passes once both are configured.
+        // 同时配置 admin_token 与口令摘要后，令牌或口令任一命中均通过。
         hub.control.lock().unwrap().admin_token = Some("unified-secret".into());
         assert!(hub.verify_admin_token("unified-secret"));
-        assert!(!hub.verify_admin_token("fallback-pass"));
+        assert!(hub.verify_admin_token("fallback-pass"));
 
         // Unauthenticated connection on control page must NOT enable live camera streaming.
         // 未登录连接进入控制页不得启用相机实时流推送。
@@ -1678,6 +1681,35 @@ mod tests {
         assert!(auth_live);
         assert!(auth_ctrl);
         assert!(hub.has_live_control());
+    }
+
+    /// Token 或口令 SHA-256 摘要任一命中即通过；两者均不命中或空输入拒绝。
+    /// 同时验证即使配置了 admin_token，口令原文仍可登录（C-LOGIN-ANY@1）。
+    #[test]
+    fn test_check_token_any_match() {
+        let hub = test_hub();
+        let mut ctl = hub.control.lock().unwrap();
+        ctl.admin_token = Some("unified-secret".into());
+        ctl.password_sha256 = Some(sha256_hex(b"admin"));
+        // token 命中
+        assert!(Hub::check_token_locked(&ctl, "unified-secret"));
+        // 口令原文命中（sha256 一致）
+        assert!(Hub::check_token_locked(&ctl, "admin"));
+        // 均不命中
+        assert!(!Hub::check_token_locked(&ctl, "wrong"));
+        // 空输入拒绝
+        assert!(!Hub::check_token_locked(&ctl, ""));
+    }
+
+    /// 未配置 admin_token 时仅口令摘要可登录，其余拒绝。
+    #[test]
+    fn test_check_token_password_only() {
+        let hub = test_hub();
+        let mut ctl = hub.control.lock().unwrap();
+        ctl.admin_token = None;
+        ctl.password_sha256 = Some(sha256_hex(b"admin"));
+        assert!(Hub::check_token_locked(&ctl, "admin"));
+        assert!(!Hub::check_token_locked(&ctl, "nope"));
     }
 
     /// Manual steer inversion must only flip `wz`, leave `vx` untouched, and
