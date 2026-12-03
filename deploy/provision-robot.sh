@@ -499,6 +499,8 @@ emit_wp5_env() {
         "IIR_ROS_SETUP=${IIR_ROS_SETUP:-/opt/ros/humble/setup.bash}" \
         "IIR_ROS_WS_SETUP=${IIR_ROS_WS_SETUP:-$ROOT/current/Master/ROS/ros2_ws/install/setup.bash}" \
         "IIR_OTA_ROOT=$ROOT" \
+        "IIR_OTA_PACKAGE_DIR=$HOME/.cache/iir-ota/packages" \
+        "IIR_OTA_WORK_DIR=$HOME/.cache/iir-ota/work" \
         "IIR_ASR_SOURCE=$ASR_SOURCE" \
         "IIR_TLS_CERT=$TLS_CERT" \
         "IIR_TLS_KEY=$TLS_KEY" \

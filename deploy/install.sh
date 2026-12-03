@@ -44,6 +44,10 @@ if [ "${IIR_STRICT_FRESH_INSTALL:-0}" = "1" ]; then
     done
 fi
 test "$($IIR_MEDIAMTX_BIN --version)" = v1.11.3
+# The OTA agent runs as the login user and cannot create /var/lib/iir-ota; pre-create
+# its state dirs in a user-writable location so iir-ota-agent can start (port 8090).
+# OTA agent 以登录用户运行，无法创建 /var/lib/iir-ota；预建用户可写的状态目录，保证 agent(8090) 能启动。
+mkdir -p "$HOME/.cache/iir-ota/packages" "$HOME/.cache/iir-ota/work"
 venv_dir=$(dirname "$(dirname "$IIR_PYTHON")")
 if [ ! -x "$IIR_PYTHON" ]; then
     python3 -m venv "$venv_dir"
