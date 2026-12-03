@@ -314,7 +314,10 @@ mod tests {
     #[test]
     fn cross_site_origin_is_not_same_origin() {
         // 跨站 Origin 的授权部分不等于 Host：同源判定不通过（走旧精确回退）。
-        assert_ne!(origin_authority("https://evil.example"), Some("robot.local"));
+        assert_ne!(
+            origin_authority("https://evil.example"),
+            Some("robot.local")
+        );
         assert_ne!(
             origin_authority("https://evil.example:8443"),
             Some("robot.local:8443")
