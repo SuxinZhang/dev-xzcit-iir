@@ -51,6 +51,11 @@ else
     printf 'Reusing existing virtual environment: %s\n' "$venv_dir" >&2
 fi
 bash "$IIR_DEPLOY_DIR/install-python-deps.sh"
+# Compile-check the BLE provisioning package so a syntax error fails deployment
+# instead of only surfacing when iir-ble-prov.service starts.
+# 对 BLE 配网包做编译检查，使语法错误在部署阶段失败，而不是等到
+# iir-ble-prov.service 启动时才暴露。
+python3 -m compileall -q "$root/Master/BLE"
 "$IIR_PYTHON" -m pip install aiohttp numpy sherpa-onnx piper-tts "$root/Master/ROS/ros2_ws/src/iir_interaction"
 # piper-tts' console script has gone missing from the venv while the package
 # stayed installed (seen on the board); the audio service spawns `piper` by name,

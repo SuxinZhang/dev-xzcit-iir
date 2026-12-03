@@ -31,7 +31,7 @@ jobs:
       - name: Compile-check all Python sources
         run: |
           python3 -m compileall -q Master/Gateway Master/OTA Master/iir_common \
-            Master/ROS/ros2_ws/src/iir_interaction \
+            Master/BLE Master/ROS/ros2_ws/src/iir_interaction \
             Master/ROS/ros2_ws/src/iir_vision_rknn deploy scripts tests
       - name: Run architecture gate (R1-R6)
         run: python3 scripts/check_architecture.py
@@ -154,10 +154,17 @@ jobs:
             deploy/test/test_deployment.py deploy/test/test_integration_contract.py \
             deploy/test/test_ota_deployment.py -q
       - name: Run OTA agent tests
-        # Run separately: Gateway and OTA both use the top-level `app` package.
-        # 分开运行：Gateway 与 OTA 都使用顶层 `app` 包，同一进程会冲突。
+        # Run separately: Gateway, OTA and BLE all use the top-level `app` package.
+        # 分开运行：Gateway、OTA 与 BLE 都使用顶层 `app` 包，同一进程会冲突。
         run: |
           python -m pytest Master/OTA/tests -q
+      - name: Run BLE provisioning tests
+        # Separate process for the same top-level `app` package reason; PYTHONPATH
+        # exposes Master/iir_common for the admin token tests.
+        # 同样因顶层 `app` 包冲突而单独进程运行；PYTHONPATH 暴露 Master/iir_common
+        # 供管理员令牌测试使用。
+        run: |
+          PYTHONPATH=Master python -m pytest Master/BLE/tests -q
       - name: Run battery and Nav2 heartbeat unit tests
         # These tests are ROS-free; they cover voltage conversion, the 2 s
         # freshness gate and the 1 Hz task-state heartbeat contract.

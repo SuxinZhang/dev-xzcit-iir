@@ -134,6 +134,21 @@
 | `IIR_KWS_THREADS` / `IIR_KWS_MAX_ACTIVE_PATHS` / `IIR_KWS_SCORE` / `IIR_KWS_THRESHOLD` / `IIR_KWS_TRAILING_BLANKS` / `IIR_WAKE_WINDOW_SECONDS` | iir-asr | `2` / `8` / `1.0` / `0.25` / `1` / `6` | 否 | 无 |
 | `IIR_AEC_CHECK_SECONDS` | iir-aec-watch | `15` | 否 | 无 |
 
+## 7. BLE 配网守护（Python，用户级 `iir-ble-prov.service`，非核心）
+
+> 由 `iir.target` 以 `Wants=` 拉起；蓝牙/BlueZ 异常只影响本单元，不触发整机回滚。
+
+| 变量名 | 所属服务 | 默认值 | 是否必填 | 旧名兼容 |
+| --- | --- | --- | --- | --- |
+| `IIR_BLE_ADAPTER` | `Master/BLE` | `hci0` | 否 | 无 |
+| `IIR_BLE_NMCLI_BIN` | `Master/BLE`（Wi-Fi 扫描/连接） | `nmcli` | 否 | 无 |
+| `IIR_BLE_MAX_PAYLOAD` | `Master/BLE`（分片重组上限，字节） | `2048` | 否 | 无 |
+| `IIR_BLE_PROTO_VER` | `Master/BLE` | `1` | 否 | 无 |
+| `IIR_BLE_NAME_PREFIX` | `Master/BLE`（广播名前缀） | `XZCIT-IIR-` | 否 | 无 |
+| `IIR_BLE_FW_VERSION` | `Master/BLE`（状态摘要） | 空（空=不上报） | 否 | 无 |
+| `IIR_BLE_BAND` | `Master/BLE` | `bg` | 否 | 无 |
+| `IIR_BLE_CONNECT_TIMEOUT` | `Master/BLE`（nmcli 连接超时，秒） | `30` | 否 | 无 |
+
 ---
 
 ## 维护规则
