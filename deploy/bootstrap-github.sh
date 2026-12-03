@@ -229,7 +229,11 @@ download_raw() {
     local url=$1 dest=$2
     mkdir -p "$(dirname "$dest")"
     log "download $url"
-    "$CURL_BIN" -fSL -C - --retry 5 "${PROXY_ARGS[@]}" -o "$dest" "$url" \
+    # Small manifests (SHA256SUMS/.sha256) change per release; always refetch fresh
+    # instead of resuming a stale partial (avoids HTTP 416 on shrunk/changed content).
+    # 小清单（SHA256SUMS/.sha256）随版本变化，每次全量重下而非续传旧残留（避免内容变化导致 416）。
+    rm -f "$dest" "$dest.part"
+    "$CURL_BIN" -fSL --retry 5 "${PROXY_ARGS[@]}" -o "$dest" "$url" \
         || die 1 "download failed: $url"
 }
 
@@ -237,6 +241,12 @@ download_verified() {
     local url=$1 dest=$2 expected=$3
     local part="${dest}.part"
     mkdir -p "$(dirname "$dest")"
+    # Reuse an already-complete download (e.g. assets reused across reinstalls/versions).
+    # 已存在且校验一致的目标直接复用（如跨重装/跨版本复用 assets 大包），避免重复下载与 -C - 416。
+    if [ -f "$dest" ] && [ "$(sha256_file "$dest")" = "$expected" ]; then
+        log "reuse existing verified $(basename "$dest")"
+        return 0
+    fi
     log "download $url"
     "$CURL_BIN" -fSL -C - --retry 5 "${PROXY_ARGS[@]}" -o "$part" "$url" \
         || die 1 "download failed: $url"
