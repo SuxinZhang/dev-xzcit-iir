@@ -1,7 +1,5 @@
 package com.xzcit.iir.ui.nav
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -9,18 +7,16 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -28,6 +24,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.xzcit.iir.AppContainer
 import com.xzcit.iir.R
+import com.xzcit.iir.ui.control.ControlScreen
+import com.xzcit.iir.ui.control.ControlViewModel
+import com.xzcit.iir.ui.home.HomeScreen
+import com.xzcit.iir.ui.home.HomeViewModel
+import com.xzcit.iir.ui.settings.SettingsScreen
+import com.xzcit.iir.ui.settings.SettingsViewModel
 
 private enum class IirTab(
     val route: String,
@@ -40,12 +42,11 @@ private enum class IirTab(
 }
 
 /**
- * Three-tab application shell. Screens are placeholders until the UI commit
- * replaces them with real Home/Control/Settings composables.
- *
- * 三 Tab 应用外壳。页面暂为占位，由 UI 提交替换为真实的 Home/Control/Settings。
+ * Three-tab application shell. Each destination owns its ViewModel, created
+ * through a manual factory that injects dependencies from [container].
+ * 三 Tab 应用外壳。每个目的地持有自己的 ViewModel，通过手工工厂从 [container]
+ * 注入依赖。
  */
-@Suppress("UNUSED_PARAMETER") // container is consumed once real screens land in T4.
 @Composable
 fun IirApp(container: AppContainer) {
     val navController = rememberNavController()
@@ -85,28 +86,18 @@ fun IirApp(container: AppContainer) {
             startDestination = IirTab.Home.route,
             modifier = Modifier.padding(innerPadding),
         ) {
-            IirTab.values().forEach { tab ->
-                composable(tab.route) {
-                    PlaceholderScreen(title = stringResource(tab.labelRes))
-                }
+            composable(IirTab.Home.route) {
+                val vm = viewModel<HomeViewModel>(factory = HomeViewModel.factory(container))
+                HomeScreen(vm)
+            }
+            composable(IirTab.Control.route) {
+                val vm = viewModel<ControlViewModel>(factory = ControlViewModel.factory(container))
+                ControlScreen(vm)
+            }
+            composable(IirTab.Settings.route) {
+                val vm = viewModel<SettingsViewModel>(factory = SettingsViewModel.factory(container))
+                SettingsScreen(vm)
             }
         }
-    }
-}
-
-
-@Composable
-private fun PlaceholderScreen(title: String) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-    ) {
-        Text(text = title, style = MaterialTheme.typography.headlineMedium)
-        Text(
-            text = stringResource(R.string.screen_placeholder),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
