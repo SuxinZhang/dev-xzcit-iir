@@ -9,6 +9,7 @@ mod fake;
 mod interaction;
 mod logging;
 mod mic;
+mod netcfg;
 mod netinfo;
 mod prefs;
 mod ros;
@@ -149,6 +150,7 @@ const APP_TELEOP_JS: &str = include_str!("../web/js/app-teleop.js");
 const APP_NAV_MAP_JS: &str = include_str!("../web/js/app-nav-map.js");
 const APP_AUDIO_JS: &str = include_str!("../web/js/app-audio.js");
 const APP_STATUS_JS: &str = include_str!("../web/js/app-status.js");
+const APP_SETTINGS_JS: &str = include_str!("../web/js/app-settings.js");
 
 const NO_STORE: &str = "no-store";
 
@@ -411,6 +413,121 @@ async fn api_self_test(headers: HeaderMap, body: Bytes) -> impl IntoResponse {
     }
 }
 
+/// `GET /api/settings/wifi/scan`: list nearby Wi-Fi networks via nmcli.
+/// `GET /api/settings/wifi/scan`：经 nmcli 列出附近 Wi-Fi 网络。
+async fn api_wifi_scan(headers: HeaderMap) -> impl IntoResponse {
+    if !require_admin(&headers, &[]) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            JSON_HEADERS,
+            r#"{"ok":false,"error":"unauthorized"}"#.to_string(),
+        );
+    }
+    let (status, body) = netcfg::api_scan().await;
+    (status, JSON_HEADERS, body)
+}
+
+/// `GET /api/settings/network`: report current connection state / IPv4 / gateway / DNS.
+/// `GET /api/settings/network`：返回当前连接状态 / IPv4 / 网关 / DNS。
+async fn api_network_status(headers: HeaderMap) -> impl IntoResponse {
+    if !require_admin(&headers, &[]) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            JSON_HEADERS,
+            r#"{"ok":false,"error":"unauthorized"}"#.to_string(),
+        );
+    }
+    let (status, body) = netcfg::api_network().await;
+    (status, JSON_HEADERS, body)
+}
+
+/// `POST /api/settings/wifi/connect`: validate then connect via nmcli (no shell).
+/// The password is never echoed in responses or logs.
+/// `POST /api/settings/wifi/connect`：校验后经 nmcli 连接（无 shell）。密码绝不
+/// 在响应或日志中回显。
+async fn api_wifi_connect(headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    if !require_admin(&headers, &body) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            JSON_HEADERS,
+            r#"{"ok":false,"error":"unauthorized"}"#.to_string(),
+        );
+    }
+    let params: netcfg::ConnectParams = match serde_json::from_slice(&body) {
+        Ok(p) => p,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                JSON_HEADERS,
+                r#"{"ok":false,"error":"invalid_body"}"#.to_string(),
+            );
+        }
+    };
+    let (status, response) = netcfg::api_connect(&params).await;
+    (status, JSON_HEADERS, response)
+}
+
+/// Request body for `PUT /api/settings/web` (web port is the Caddy public port).
+/// `PUT /api/settings/web` 请求体（web 端口即 Caddy 对外端口）。
+#[derive(serde::Deserialize)]
+struct WebSettingsBody {
+    web_port: u16,
+    force_https: bool,
+}
+
+/// `PUT /api/settings/web`: validate, persist prefs + Caddy env, validate Caddy,
+/// and on success schedule an async delayed reload; on failure roll back both.
+/// Web-Next still listens on 127.0.0.1:8088; only Caddy's public port changes.
+/// `PUT /api/settings/web`：校验、持久化偏好与 Caddy 环境、校验 Caddy，成功则异步
+/// 延迟重载，失败则同时回滚两者。Web-Next 仍监听 127.0.0.1:8088，仅改变 Caddy 对外端口。
+async fn api_web_settings_put(headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    if !require_admin(&headers, &body) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            JSON_HEADERS,
+            r#"{"ok":false,"error":"unauthorized"}"#.to_string(),
+        );
+    }
+    let req: WebSettingsBody = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                JSON_HEADERS,
+                r#"{"ok":false,"error":"invalid_body"}"#.to_string(),
+            );
+        }
+    };
+    match netcfg::apply_web_settings(req.web_port, req.force_https).await {
+        Ok(()) => {
+            let body = serde_json::json!({
+                "ok": true, "web_port": req.web_port, "force_https": req.force_https,
+                "caddy": "ok", "reload": "scheduled",
+            })
+            .to_string();
+            (StatusCode::OK, JSON_HEADERS, body)
+        }
+        Err(netcfg::WebApplyError::InvalidPort) => (
+            StatusCode::BAD_REQUEST,
+            JSON_HEADERS,
+            r#"{"ok":false,"error":"invalid_web_port","message":"Web 端口必须在 1024-65535 之间"}"#
+                .to_string(),
+        ),
+        Err(netcfg::WebApplyError::CaddyValidate(message)) => {
+            let body = serde_json::json!({
+                "ok": false, "error": "caddy_validate_failed", "message": message,
+            })
+            .to_string();
+            (StatusCode::BAD_REQUEST, JSON_HEADERS, body)
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            JSON_HEADERS,
+            r#"{"ok":false,"error":"apply_failed"}"#.to_string(),
+        ),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     logging::init_from_env();
@@ -458,6 +575,13 @@ async fn main() {
             get(api_prefs_get).put(api_prefs_put),
         )
         .route("/api/self-test", post(api_self_test))
+        .route("/api/settings/wifi/scan", get(api_wifi_scan))
+        .route("/api/settings/network", get(api_network_status))
+        .route("/api/settings/wifi/connect", post(api_wifi_connect))
+        .route(
+            "/api/settings/web",
+            axum::routing::put(api_web_settings_put),
+        )
         .route("/favicon.ico", get(favicon))
         .route(
             "/styles/tokens.css",
@@ -531,6 +655,10 @@ async fn main() {
         .route(
             "/js/app-status.js",
             get(|| async { static_asset(APP_STATUS_JS, JS_TYPE) }),
+        )
+        .route(
+            "/js/app-settings.js",
+            get(|| async { static_asset(APP_SETTINGS_JS, JS_TYPE) }),
         )
         .route(
             "/fonts/HarmonyOSSansSC-Regular.woff2",

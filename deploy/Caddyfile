@@ -9,7 +9,13 @@
     }
 }
 
-{$IIR_LAN_DOMAIN} {
+# Public HTTPS entry. The listen port is IIR_WEB_PORT (default 8443, Caddy's
+# externally-facing port); IIR_FORCE_HTTPS (=1/0, written by PUT /api/settings/web)
+# gates the plain-HTTP redirect below. Web-Next itself always binds 127.0.0.1:8088.
+# 对外 HTTPS 入口。监听端口为 IIR_WEB_PORT（默认 8443，即 Caddy 对外端口）；
+# IIR_FORCE_HTTPS（=1/0，由 PUT /api/settings/web 写入）决定下方明文跳转是否生效。
+# Web-Next 自身始终绑定 127.0.0.1:8088。
+{$IIR_LAN_DOMAIN}:{$IIR_WEB_PORT:8443} {
     tls {$IIR_TLS_CERT} {$IIR_TLS_KEY}
 
     # Offline OTA management: REST, WebSocket and large package uploads.
@@ -70,5 +76,6 @@
 # （或 localhost）满足；本单元以板卡用户运行，绑定 80 端口需要 root，故取无需
 # 提权的 8080 作为入口。
 http://:8080 {
-    redir {$IIR_LAN_DOMAIN}{uri} 308
+    @force_https expression {env.IIR_FORCE_HTTPS} != "0"
+    redir @force_https {$IIR_LAN_DOMAIN}:{$IIR_WEB_PORT:8443}{uri} 308
 }
