@@ -570,10 +570,7 @@ async fn main() {
         .route("/api/auth/verify", post(api_auth_verify))
         .route("/api/state", get(api_state))
         .route("/api/wslog", get(api_wslog))
-        .route(
-            "/api/settings/prefs",
-            get(api_prefs_get).put(api_prefs_put),
-        )
+        .route("/api/settings/prefs", get(api_prefs_get).put(api_prefs_put))
         .route("/api/self-test", post(api_self_test))
         .route("/api/settings/wifi/scan", get(api_wifi_scan))
         .route("/api/settings/network", get(api_network_status))

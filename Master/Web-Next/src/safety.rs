@@ -1679,4 +1679,71 @@ mod tests {
         assert!(auth_ctrl);
         assert!(hub.has_live_control());
     }
+
+    /// Manual steer inversion must only flip `wz`, leave `vx` untouched, and
+    /// never touch the Nav2/auto command path.
+    /// 手动转向镜像只能翻转 `wz`，不改 `vx`，且绝不触碰 Nav2/自动命令链路。
+    #[test]
+    fn test_steer_invert_only_affects_manual_wz() {
+        let _guard = crate::test_support::lock_globals();
+        let hub = test_hub();
+        {
+            let mut ctl = hub.control.lock().unwrap();
+            ctl.manual.authenticated.insert(7);
+            ctl.locked = false;
+            ctl.user_locked = false;
+        }
+        let store = crate::prefs::global();
+        let original = store.snapshot();
+        store.set_in_memory_for_test(crate::prefs::Prefs {
+            manual_steer_invert: true,
+            ..original.clone()
+        });
+
+        // right: (vx, wz) = (0, +0.5); wz inverted to -0.5, vx unchanged.
+        hub.manual_start(7, 0.5, "hold", None, "right", true)
+            .expect("manual_start right");
+        let (vx, wz) = {
+            let ctl = hub.control.lock().unwrap();
+            ctl.manual.cmd
+        };
+        assert_eq!(vx, 0.0, "vx must not be mirrored");
+        assert_eq!(wz, -0.5, "wz must be negated when inverted");
+
+        // left: wz = -0.5; inverted to +0.5.
+        hub.manual_start(7, 0.5, "hold", None, "left", true)
+            .expect("manual_start left");
+        let (vx_left, wz_left) = {
+            let ctl = hub.control.lock().unwrap();
+            ctl.manual.cmd
+        };
+        assert_eq!((vx_left, wz_left), (0.0, 0.5));
+
+        // forward: (vx, wz) = (+0.5, 0); vx passes through untouched.
+        hub.manual_start(7, 0.5, "hold", None, "forward", true)
+            .expect("manual_start forward");
+        let (vx_fwd, wz_fwd) = {
+            let ctl = hub.control.lock().unwrap();
+            ctl.manual.cmd
+        };
+        assert_eq!((vx_fwd, wz_fwd), (0.5, 0.0));
+
+        // Nav/auto path untouched by manual steering inversion.
+        assert_eq!(hub.control.lock().unwrap().nav.state, "idle");
+
+        store.set_in_memory_for_test(original);
+    }
+
+    /// The Nav2/auto navigation goal must pass through verbatim, with no steer
+    /// inversion applied to any component.
+    /// Nav2/自动导航目标必须原样透传，任何分量都不应用转向镜像。
+    #[test]
+    fn test_auto_nav_goal_not_steer_inverted() {
+        let hub = test_hub();
+        let (ok, _view) = hub.nav_request(1.25, -2.5, Some(0.5));
+        assert!(ok);
+        let ctl = hub.control.lock().unwrap();
+        let goal = ctl.nav.goal.expect("goal recorded");
+        assert_eq!((goal.x, goal.y, goal.yaw), (1.25, -2.5, Some(0.5)));
+    }
 }

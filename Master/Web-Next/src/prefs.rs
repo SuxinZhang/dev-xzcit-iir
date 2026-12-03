@@ -96,10 +96,7 @@ impl PrefsStore {
     /// Return a clone of the current preferences (never fails).
     /// 返回当前偏好的克隆（永不失败）。
     pub fn snapshot(&self) -> Prefs {
-        self.prefs
-            .read()
-            .expect("prefs lock poisoned")
-            .clone()
+        self.prefs.read().expect("prefs lock poisoned").clone()
     }
 
     /// Apply a validated patch atomically; on any error nothing changes on disk
@@ -127,7 +124,8 @@ impl PrefsStore {
             next.force_https = v;
         }
         validate(&next)?;
-        let json = serde_json::to_string_pretty(&next).map_err(|_| "serialize_failed".to_string())?;
+        let json =
+            serde_json::to_string_pretty(&next).map_err(|_| "serialize_failed".to_string())?;
         write_atomic(&self.path, &json)?;
         *guard = next.clone();
         Ok(next)
@@ -188,4 +186,240 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
     }
     std::fs::rename(&tmp, path).map_err(|_| "write_failed".to_string())?;
     Ok(())
+}
+/// Test-only: replace the in-memory snapshot without touching disk.
+/// 仅测试：直接替换内存快照（不写盘），便于验证依赖偏好的行为分支。
+#[cfg(test)]
+impl PrefsStore {
+    pub(crate) fn set_in_memory_for_test(&self, prefs: Prefs) {
+        *self.prefs.write().unwrap_or_else(|e| e.into_inner()) = prefs;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Build a unique temp file path per call so parallel tests never collide.
+    /// 每次调用生成唯一临时文件路径，避免并行测试相互干扰。
+    fn unique_tmp(tag: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "iir_prefs_{}_{}_{}_{}.json",
+            tag,
+            std::process::id(),
+            nanos,
+            seq
+        ))
+    }
+
+    fn patch(
+        manual_steer_invert: Option<bool>,
+        camera_rotation_deg: Option<u16>,
+        rtsp_publish_url: Option<&str>,
+        web_port: Option<u16>,
+        force_https: Option<bool>,
+    ) -> PrefsPatch {
+        PrefsPatch {
+            manual_steer_invert,
+            camera_rotation_deg,
+            rtsp_publish_url: rtsp_publish_url.map(str::to_string),
+            web_port,
+            force_https,
+        }
+    }
+
+    #[test]
+    fn default_values_match_contract() {
+        let p = Prefs::default();
+        assert!(!p.manual_steer_invert);
+        assert_eq!(p.camera_rotation_deg, DEFAULT_ROTATION_DEG);
+        assert_eq!(p.camera_rotation_deg, 180);
+        assert!(p.rtsp_publish_url.is_empty());
+        assert_eq!(p.web_port, DEFAULT_WEB_PORT);
+        assert_eq!(p.web_port, 8443);
+        assert!(p.force_https);
+    }
+
+    #[test]
+    fn steer_wz_only_negates_when_inverted() {
+        assert_eq!(steer_wz(0.7, false), 0.7);
+        assert_eq!(steer_wz(0.7, true), -0.7);
+        assert_eq!(steer_wz(-0.4, false), -0.4);
+        assert_eq!(steer_wz(-0.4, true), 0.4);
+        assert_eq!(steer_wz(0.0, false), 0.0);
+        assert_eq!(steer_wz(0.0, true), 0.0);
+        assert!(steer_wz(f64::NAN, true).is_nan());
+    }
+
+    #[test]
+    fn update_persists_atomically_and_reloads() {
+        let path = unique_tmp("persist");
+        let store = PrefsStore::new(path.clone());
+        // Missing file falls back to defaults.
+        assert_eq!(store.snapshot(), Prefs::default());
+
+        let updated = store
+            .update(patch(
+                Some(true),
+                Some(90),
+                Some("rtsp://10.0.0.5:8554/cam"),
+                Some(9000),
+                Some(false),
+            ))
+            .expect("valid update accepted");
+        assert!(updated.manual_steer_invert);
+        assert_eq!(updated.camera_rotation_deg, 90);
+        assert_eq!(updated.web_port, 9000);
+        assert!(!updated.force_https);
+        assert_eq!(store.snapshot(), updated);
+
+        // Disk holds the same valid JSON and no temp file is left behind.
+        let text = std::fs::read_to_string(&path).expect("file written");
+        let on_disk: Prefs = serde_json::from_str(&text).expect("valid json on disk");
+        assert_eq!(on_disk, updated);
+        assert!(
+            !path.with_extension("tmp").exists(),
+            "temp file renamed away"
+        );
+
+        // A fresh store reloads the persisted value.
+        let reloaded = PrefsStore::new(path.clone());
+        assert_eq!(reloaded.snapshot(), updated);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn partial_patch_leaves_other_fields_unchanged() {
+        let path = unique_tmp("partial");
+        let store = PrefsStore::new(path.clone());
+        store
+            .update(patch(Some(true), None, None, None, None))
+            .expect("valid partial update");
+        let s = store.snapshot();
+        assert!(s.manual_steer_invert);
+        assert_eq!(s.camera_rotation_deg, DEFAULT_ROTATION_DEG);
+        assert_eq!(s.web_port, DEFAULT_WEB_PORT);
+        assert!(s.force_https);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn invalid_rotation_rejected_without_mutation() {
+        let path = unique_tmp("badrot");
+        let store = PrefsStore::new(path.clone());
+        store
+            .update(patch(Some(true), Some(90), None, Some(9000), None))
+            .expect("seed valid state");
+        let before = store.snapshot();
+
+        let err = store
+            .update(patch(None, Some(45), None, None, None))
+            .expect_err("rotation 45 rejected");
+        assert_eq!(err, "invalid_rotation");
+        assert_eq!(store.snapshot(), before, "in-memory unchanged");
+        let on_disk: Prefs =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(on_disk, before, "disk unchanged");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn invalid_port_and_url_rejected_but_boundaries_accepted() {
+        let path = unique_tmp("badfields");
+        let store = PrefsStore::new(path.clone());
+        assert_eq!(
+            store
+                .update(patch(None, None, None, Some(80), None))
+                .unwrap_err(),
+            "invalid_web_port"
+        );
+        assert_eq!(
+            store
+                .update(patch(None, None, None, Some(1023), None))
+                .unwrap_err(),
+            "invalid_web_port"
+        );
+        assert_eq!(
+            store
+                .update(patch(None, None, Some("http://x"), None, None))
+                .unwrap_err(),
+            "invalid_rtsp_url"
+        );
+        // Boundaries and accepted URL schemes pass through.
+        store
+            .update(patch(None, None, None, Some(1024), None))
+            .unwrap();
+        store
+            .update(patch(None, None, None, Some(65535), None))
+            .unwrap();
+        store
+            .update(patch(None, None, Some("rtsp://a"), None, None))
+            .unwrap();
+        store
+            .update(patch(None, None, Some("rtsps://b"), None, None))
+            .unwrap();
+        store
+            .update(patch(None, None, Some(""), None, None))
+            .unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn load_invalid_json_falls_back_to_defaults() {
+        let path = unique_tmp("badjson");
+        std::fs::write(&path, b"{not valid json").unwrap();
+        let store = PrefsStore::new(path.clone());
+        assert_eq!(store.snapshot(), Prefs::default());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn load_out_of_range_field_falls_back_to_defaults() {
+        let path = unique_tmp("badfield");
+        std::fs::write(
+            &path,
+            br#"{"manual_steer_invert":true,"camera_rotation_deg":45,"rtsp_publish_url":"","web_port":8443,"force_https":true}"#,
+        )
+        .unwrap();
+        let store = PrefsStore::new(path.clone());
+        assert_eq!(store.snapshot(), Prefs::default());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn load_valid_file_is_used() {
+        let path = unique_tmp("valid");
+        std::fs::write(
+            &path,
+            br#"{"manual_steer_invert":true,"camera_rotation_deg":90,"rtsp_publish_url":"rtsp://h:8554/c","web_port":9443,"force_https":false}"#,
+        )
+        .unwrap();
+        let s = PrefsStore::new(path.clone()).snapshot();
+        assert!(s.manual_steer_invert);
+        assert_eq!(s.camera_rotation_deg, 90);
+        assert_eq!(s.rtsp_publish_url, "rtsp://h:8554/c");
+        assert_eq!(s.web_port, 9443);
+        assert!(!s.force_https);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn update_creates_missing_parent_dirs() {
+        let base = unique_tmp("nested");
+        let path = base.join("a/b/prefs.json");
+        let store = PrefsStore::new(path.clone());
+        store
+            .update(patch(None, Some(180), None, None, None))
+            .unwrap();
+        assert!(path.exists(), "prefs file created under new dirs");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

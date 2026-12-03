@@ -50,10 +50,17 @@ fn caddy_bin() -> String {
 /// Fixed argument vector for listing nearby Wi-Fi networks.
 /// 列出附近 Wi-Fi 网络的固定参数数组。
 pub fn build_scan_args() -> Vec<String> {
-    ["-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE", "dev", "wifi", "list"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
+    [
+        "-t",
+        "-f",
+        "SSID,SIGNAL,SECURITY,IN-USE",
+        "dev",
+        "wifi",
+        "list",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
 }
 
 /// One scanned Wi-Fi network entry.
@@ -227,7 +234,9 @@ pub fn network_status() -> Result<NetworkStatus, String> {
     if !output.status.success() {
         return Err(sanitize_stderr(&output.stderr));
     }
-    Ok(parse_network_status(&String::from_utf8_lossy(&output.stdout)))
+    Ok(parse_network_status(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
 }
 
 // ---------------------------------------------------------------------------
@@ -465,7 +474,8 @@ fn write_env_file(path: &PathBuf, lines: &[String]) -> Result<(), String> {
         let mut file = std::fs::File::create(&tmp).map_err(|_| "env_write_failed".to_string())?;
         file.write_all(content.as_bytes())
             .map_err(|_| "env_write_failed".to_string())?;
-        file.sync_all().map_err(|_| "env_write_failed".to_string())?;
+        file.sync_all()
+            .map_err(|_| "env_write_failed".to_string())?;
     }
     std::fs::rename(&tmp, path).map_err(|_| "env_write_failed".to_string())
 }
@@ -477,7 +487,11 @@ pub fn apply_web_env(web_port: u16, force_https: bool) -> Result<WebEnvBackup, S
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
     let old_port = set_line(&mut lines, "IIR_WEB_PORT", &web_port.to_string());
-    let old_force = set_line(&mut lines, "IIR_FORCE_HTTPS", if force_https { "1" } else { "0" });
+    let old_force = set_line(
+        &mut lines,
+        "IIR_FORCE_HTTPS",
+        if force_https { "1" } else { "0" },
+    );
     write_env_file(&path, &lines)?;
     Ok(WebEnvBackup {
         path,
@@ -642,5 +656,346 @@ pub async fn api_connect(params: &ConnectParams) -> (StatusCode, String) {
             StatusCode::INTERNAL_SERVER_ERROR,
             r#"{"ok":false,"error":"nmcli_failed"}"#.to_string(),
         ),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cp(
+        ssid: &str,
+        password: &str,
+        ip: Option<&str>,
+        gw: Option<&str>,
+        dns: Option<&str>,
+    ) -> ConnectParams {
+        ConnectParams {
+            ssid: ssid.into(),
+            password: password.into(),
+            ip_cidr: ip.map(str::to_string),
+            gateway: gw.map(str::to_string),
+            dns: dns.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn build_scan_args_is_fixed_whitelist() {
+        let expected: Vec<String> = [
+            "-t",
+            "-f",
+            "SSID,SIGNAL,SECURITY,IN-USE",
+            "dev",
+            "wifi",
+            "list",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(build_scan_args(), expected);
+    }
+
+    #[test]
+    fn parse_scan_handles_escapes_hidden_and_malformed() {
+        let stdout = "HomeNet:70:WPA2:*\n\
+Caf\u{e9}\\:Guest:55:WPA2:\n\
+:40:open:\n\
+Broken:only3\n\
+Office:abc:WPA3:\n";
+        let entries = parse_scan(stdout);
+        assert_eq!(entries.len(), 3, "hidden and malformed lines are skipped");
+        assert_eq!(entries[0].ssid, "HomeNet");
+        assert_eq!(entries[0].signal, 70);
+        assert_eq!(entries[0].security, "WPA2");
+        assert!(entries[0].in_use);
+        assert_eq!(
+            entries[1].ssid, "Caf\u{e9}:Guest",
+            "escaped colon unescaped"
+        );
+        assert!(!entries[1].in_use);
+        assert_eq!(entries[2].ssid, "Office");
+        assert_eq!(entries[2].signal, 0, "unparsable signal falls back to 0");
+    }
+
+    #[test]
+    fn build_network_args_is_fixed() {
+        let expected: Vec<String> = [
+            "-t",
+            "-f",
+            "GENERAL.STATE,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,DHCP4.OPTION",
+            "device",
+            "show",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(build_network_args(), expected);
+    }
+
+    #[test]
+    fn parse_network_status_full_dhcp() {
+        let out = "GENERAL.STATE:100 (connected)\n\
+IP4.ADDRESS[1]:192.168.1.20/24\n\
+IP4.GATEWAY:192.168.1.1\n\
+IP4.DNS[1]:192.168.1.1\n\
+IP4.DNS[2]:8.8.8.8\n\
+DHCP4.OPTION[1]:dhcp_server_identifier = 192.168.1.1\n";
+        let status = parse_network_status(out);
+        assert_eq!(status.state, "connected");
+        assert_eq!(status.ipv4.as_deref(), Some("192.168.1.20/24"));
+        assert_eq!(status.gateway.as_deref(), Some("192.168.1.1"));
+        assert_eq!(
+            status.dns,
+            vec!["192.168.1.1".to_string(), "8.8.8.8".to_string()]
+        );
+        assert_eq!(status.mode, "dhcp");
+    }
+
+    #[test]
+    fn parse_network_status_static_and_unknown() {
+        let stat = "GENERAL.STATE:100 (connected)\n\
+IP4.ADDRESS[1]:10.0.0.5/24\n\
+IP4.GATEWAY:10.0.0.1\n";
+        let status = parse_network_status(stat);
+        assert_eq!(status.mode, "static");
+        assert_eq!(status.ipv4.as_deref(), Some("10.0.0.5/24"));
+
+        let empty = parse_network_status("");
+        assert_eq!(empty.mode, "unknown");
+        assert_eq!(empty.state, "unknown");
+        assert!(empty.ipv4.is_none());
+        assert!(empty.dns.is_empty());
+    }
+
+    #[test]
+    fn validate_connect_accepts_valid_and_rejects_injection() {
+        assert!(validate_connect(&cp("HomeNet", "s3cret", None, None, None)).is_ok());
+        assert!(
+            validate_connect(&cp(
+                "HomeNet",
+                "",
+                Some("192.168.1.10/24"),
+                Some("192.168.1.1"),
+                Some("8.8.8.8")
+            ))
+            .is_ok()
+        );
+        let exactly_64 = "a".repeat(64);
+        assert!(validate_connect(&cp(&exactly_64, "x", None, None, None)).is_ok());
+
+        assert_eq!(
+            validate_connect(&cp("", "x", None, None, None)).unwrap_err(),
+            "invalid_ssid"
+        );
+        assert_eq!(
+            validate_connect(&cp("-evil", "x", None, None, None)).unwrap_err(),
+            "invalid_ssid"
+        );
+        assert_eq!(
+            validate_connect(&cp("bad\nssid", "x", None, None, None)).unwrap_err(),
+            "invalid_ssid"
+        );
+        let too_long = "a".repeat(65);
+        assert_eq!(
+            validate_connect(&cp(&too_long, "x", None, None, None)).unwrap_err(),
+            "invalid_ssid"
+        );
+
+        let long_pw = "p".repeat(129);
+        assert_eq!(
+            validate_connect(&cp("ok", &long_pw, None, None, None)).unwrap_err(),
+            "invalid_password"
+        );
+        assert_eq!(
+            validate_connect(&cp("ok", "p\tq", None, None, None)).unwrap_err(),
+            "invalid_password"
+        );
+
+        assert_eq!(
+            validate_connect(&cp("ok", "p", Some("192.168.1.10"), None, None)).unwrap_err(),
+            "invalid_ip"
+        );
+        assert_eq!(
+            validate_connect(&cp("ok", "p", Some("192.168.1.10/40"), None, None)).unwrap_err(),
+            "invalid_ip"
+        );
+        assert_eq!(
+            validate_connect(&cp("ok", "p", None, Some("999.1.1.1"), None)).unwrap_err(),
+            "invalid_gateway"
+        );
+        assert_eq!(
+            validate_connect(&cp("ok", "p", None, None, Some("not-an-ip"))).unwrap_err(),
+            "invalid_dns"
+        );
+    }
+
+    #[test]
+    fn build_connect_args_uses_non_shell_array() {
+        let minimal: Vec<String> = ["dev", "wifi", "connect", "HomeNet", "password", "pw"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            build_connect_args(&cp("HomeNet", "pw", None, None, None)),
+            minimal
+        );
+
+        let full: Vec<String> = [
+            "dev",
+            "wifi",
+            "connect",
+            "Home",
+            "password",
+            "pw",
+            "ip4",
+            "192.168.1.10/24",
+            "gw4",
+            "192.168.1.1",
+            "ipv4.dns",
+            "8.8.8.8",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            build_connect_args(&cp(
+                "Home",
+                "pw",
+                Some("192.168.1.10/24"),
+                Some("192.168.1.1"),
+                Some("8.8.8.8")
+            )),
+            full
+        );
+
+        // Empty optional strings are omitted from the argument array.
+        let empty_opts: Vec<String> = ["dev", "wifi", "connect", "H", "password", "p"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            build_connect_args(&cp("H", "p", Some(""), Some(""), Some(""))),
+            empty_opts
+        );
+    }
+
+    #[test]
+    fn validate_web_port_range() {
+        assert!(validate_web_port(1024).is_ok());
+        assert!(validate_web_port(8443).is_ok());
+        assert!(validate_web_port(65535).is_ok());
+        assert_eq!(validate_web_port(1023).unwrap_err(), "invalid_web_port");
+        assert_eq!(validate_web_port(0).unwrap_err(), "invalid_web_port");
+    }
+
+    #[test]
+    fn set_and_restore_env_lines() {
+        let mut lines = vec!["IIR_WEB_PORT=8443".to_string(), "OTHER=1".to_string()];
+        let old = set_line(&mut lines, "IIR_WEB_PORT", "9000");
+        assert_eq!(old.as_deref(), Some("IIR_WEB_PORT=8443"));
+        assert!(lines.contains(&"IIR_WEB_PORT=9000".to_string()));
+
+        // Append when the key is absent.
+        assert_eq!(set_line(&mut lines, "IIR_FORCE_HTTPS", "0"), None);
+        assert!(lines.contains(&"IIR_FORCE_HTTPS=0".to_string()));
+
+        // Restore an existing key, and drop one whose previous line was absent.
+        restore_line(&mut lines, "IIR_WEB_PORT", Some("IIR_WEB_PORT=8443"));
+        assert!(lines.contains(&"IIR_WEB_PORT=8443".to_string()));
+        restore_line(&mut lines, "IIR_FORCE_HTTPS", None);
+        assert!(!lines.iter().any(|l| l.starts_with("IIR_FORCE_HTTPS=")));
+    }
+
+    #[test]
+    fn sanitize_stderr_flattens_and_truncates() {
+        assert_eq!(
+            sanitize_stderr(b"error:\n  bad\tthing "),
+            "error: bad thing"
+        );
+        let long = "x".repeat(500);
+        assert_eq!(sanitize_stderr(long.as_bytes()).chars().count(), 400);
+    }
+
+    /// Exercise the env-dependent web/nmcli/caddy paths end to end using
+    /// temporary overrides and deliberately missing binaries (error branches).
+    /// 使用临时环境覆盖与故意缺失的可执行文件，端到端覆盖依赖环境的
+    /// Web/nmcli/caddy 路径（错误分支）。
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn env_dependent_web_paths_roundtrip() {
+        let _guard = crate::test_support::lock_globals();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("iir_netcfg_{}_{}", std::process::id(), nanos));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let env_file = tmp.join("wp5.env");
+        let bad = "/nonexistent/iir-nonexistent-bin";
+        // SAFETY: guarded by the process-wide test lock and this test is the
+        // only one mutating these vars, so no concurrent env reader races.
+        // 安全性：由进程级测试锁保护，且本用例是唯一修改这些变量的测试。
+        unsafe {
+            std::env::set_var("IIR_ENV_FILE", &env_file);
+            std::env::set_var("IIR_CADDY_BIN", bad);
+            std::env::set_var("IIR_NMCLI_BIN", bad);
+            std::env::set_var("IIR_DEPLOY_DIR", &tmp);
+        }
+
+        // Executable/path overrides are honored.
+        assert_eq!(nmcli_bin(), bad);
+
+        // Apply then roll back env lines through the real file path.
+        let _backup = apply_web_env(9000, false).expect("apply env");
+        let text = std::fs::read_to_string(&env_file).unwrap();
+        assert!(text.contains("IIR_WEB_PORT=9000"));
+        assert!(text.contains("IIR_FORCE_HTTPS=0"));
+
+        let backup2 = apply_web_env(8443, true).expect("apply env second");
+        let text2 = std::fs::read_to_string(&env_file).unwrap();
+        assert!(text2.contains("IIR_WEB_PORT=8443"));
+        assert!(text2.contains("IIR_FORCE_HTTPS=1"));
+
+        rollback_web_env(&backup2).expect("rollback env");
+        let text3 = std::fs::read_to_string(&env_file).unwrap();
+        assert!(text3.contains("IIR_WEB_PORT=9000"));
+        assert!(text3.contains("IIR_FORCE_HTTPS=0"));
+
+        // caddy validate fails with a missing binary, surfacing an error.
+        assert!(caddy_validate().is_err());
+        assert!(caddy_validate_with(Some(9000), Some(true)).is_err());
+
+        // nmcli-backed helpers fail cleanly without leaking the password.
+        assert!(scan_wifi().is_err());
+        assert!(network_status().is_err());
+        assert_eq!(
+            connect_wifi(&cp("Home", "secret-pw", None, None, None)).unwrap_err(),
+            "nmcli_failed"
+        );
+
+        // Async API wrappers surface failures as 500 without echoing secrets.
+        let (scan_status, scan_body) = api_scan().await;
+        assert_eq!(scan_status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(scan_body.contains("nmcli_failed"));
+
+        let (net_status, _net_body) = api_network().await;
+        assert_eq!(net_status, StatusCode::INTERNAL_SERVER_ERROR);
+
+        let (conn_status, conn_body) =
+            api_connect(&cp("Home", "secret-pw", None, None, None)).await;
+        assert_eq!(conn_status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!conn_body.contains("secret-pw"), "password must not leak");
+
+        // Invalid connect params are rejected before any command runs.
+        let (bad_status, bad_body) = api_connect(&cp("", "", None, None, None)).await;
+        assert_eq!(bad_status, StatusCode::BAD_REQUEST);
+        assert!(bad_body.contains("invalid_ssid"));
+
+        unsafe {
+            std::env::remove_var("IIR_ENV_FILE");
+            std::env::remove_var("IIR_CADDY_BIN");
+            std::env::remove_var("IIR_NMCLI_BIN");
+            std::env::remove_var("IIR_DEPLOY_DIR");
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

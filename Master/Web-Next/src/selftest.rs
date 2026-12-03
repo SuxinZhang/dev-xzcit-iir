@@ -234,3 +234,155 @@ fn speaker_check(deps: &dyn Deps) -> (Status, Value) {
 fn str_field<'a>(snapshot: &'a Value, path: &str) -> Option<&'a str> {
     snapshot.pointer(path).and_then(Value::as_str)
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mock dependency set with per-test configurable behavior.
+    /// 可逐用例配置行为的模拟依赖集。
+    struct MockDeps {
+        snapshot: Value,
+        speaker: Result<Value, String>,
+        ota: bool,
+        version: String,
+    }
+
+    impl MockDeps {
+        fn new(snapshot: Value) -> Self {
+            Self {
+                snapshot,
+                speaker: Ok(json!({ "played": true })),
+                ota: true,
+                version: "1.2.3".into(),
+            }
+        }
+    }
+
+    impl Deps for MockDeps {
+        fn status_snapshot(&self) -> Value {
+            self.snapshot.clone()
+        }
+        fn speaker_play(&self) -> Result<Value, String> {
+            self.speaker.clone()
+        }
+        fn ota_reachable(&self) -> bool {
+            self.ota
+        }
+        fn host_version(&self) -> String {
+            self.version.clone()
+        }
+    }
+
+    fn full_ok_snapshot() -> Value {
+        json!({
+            "nodes": {"web_bridge": "online", "lidar_node": "online", "camera_node": "online"},
+            "chassis": {"state": "fresh", "ultrasonic_m": 1.23},
+            "image_fps": 15.0,
+            "host": {"firmware": "chassis-9.9"}
+        })
+    }
+
+    fn find<'a>(report: &'a Report, id: &str) -> &'a ItemResult {
+        report
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .expect("expected item present")
+    }
+
+    #[test]
+    fn all_good_report_is_ok_and_ordered() {
+        let deps = MockDeps::new(full_ok_snapshot());
+        let report = run_with(&deps);
+        assert!(report.ok);
+        let ids: Vec<&str> = report.items.iter().map(|item| item.id).collect();
+        assert_eq!(ids, vec!["version", "ros_comms", "camera", "speaker"]);
+        assert_eq!(report.items.len(), 4);
+        assert_eq!(find(&report, "version").status, Status::Pass);
+        assert_eq!(find(&report, "ros_comms").status, Status::Pass);
+        assert_eq!(find(&report, "camera").status, Status::Pass);
+        assert_eq!(find(&report, "speaker").status, Status::Pass);
+        assert_eq!(
+            find(&report, "version").detail["chassis_firmware"],
+            json!("chassis-9.9")
+        );
+    }
+
+    #[test]
+    fn version_warns_when_ota_unreachable_or_version_empty() {
+        let mut deps = MockDeps::new(full_ok_snapshot());
+        deps.ota = false;
+        assert_eq!(find(&run_with(&deps), "version").status, Status::Warn);
+
+        deps.ota = true;
+        deps.version = String::new();
+        assert_eq!(find(&run_with(&deps), "version").status, Status::Warn);
+    }
+
+    #[test]
+    fn version_reports_unknown_firmware_when_absent() {
+        let snap = json!({ "nodes": {}, "chassis": {}, "image_fps": 0.0 });
+        let report = run_with(&MockDeps::new(snap));
+        assert_eq!(
+            find(&report, "version").detail["chassis_firmware"],
+            json!("unknown")
+        );
+    }
+
+    #[test]
+    fn ros_comms_warns_and_fails_by_evidence() {
+        // Partial: bridge online + chassis fresh but lidar offline -> warn.
+        let partial = json!({
+            "nodes": {"web_bridge": "online", "lidar_node": "offline", "camera_node": "online"},
+            "chassis": {"state": "fresh", "ultrasonic_m": 1.0},
+            "image_fps": 10.0
+        });
+        assert_eq!(
+            find(&run_with(&MockDeps::new(partial)), "ros_comms").status,
+            Status::Warn
+        );
+
+        // Fail: bridge not online AND chassis not fresh.
+        let failing = json!({
+            "nodes": {"web_bridge": "offline", "lidar_node": "online"},
+            "chassis": {"state": "stale"},
+            "image_fps": 0.0
+        });
+        assert_eq!(
+            find(&run_with(&MockDeps::new(failing)), "ros_comms").status,
+            Status::Fail
+        );
+    }
+
+    #[test]
+    fn camera_warns_on_zero_fps_or_offline_node() {
+        let zero = json!({ "nodes": {"camera_node": "online"}, "image_fps": 0.0 });
+        assert_eq!(
+            find(&run_with(&MockDeps::new(zero)), "camera").status,
+            Status::Warn
+        );
+        let offline = json!({ "nodes": {"camera_node": "offline"}, "image_fps": 30.0 });
+        assert_eq!(
+            find(&run_with(&MockDeps::new(offline)), "camera").status,
+            Status::Warn
+        );
+    }
+
+    #[test]
+    fn speaker_failure_is_fail_but_report_stays_ok() {
+        let mut deps = MockDeps::new(full_ok_snapshot());
+        deps.speaker = Err("no audio device".into());
+        let report = run_with(&deps);
+        let speaker = find(&report, "speaker");
+        assert_eq!(speaker.status, Status::Fail);
+        assert_eq!(speaker.detail["error"], json!("no audio device"));
+        assert!(report.ok, "at least one non-fail item keeps report usable");
+    }
+
+    #[test]
+    fn status_serializes_lowercase() {
+        assert_eq!(serde_json::to_string(&Status::Pass).unwrap(), "\"pass\"");
+        assert_eq!(serde_json::to_string(&Status::Warn).unwrap(), "\"warn\"");
+        assert_eq!(serde_json::to_string(&Status::Fail).unwrap(), "\"fail\"");
+    }
+}
