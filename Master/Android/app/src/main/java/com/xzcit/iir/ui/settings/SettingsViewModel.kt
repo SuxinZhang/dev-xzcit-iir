@@ -253,8 +253,8 @@ class SettingsViewModel(
     }
 
     fun saveWebSettings() {
-        val port = _state.value.webPort.trim().toIntOrNull()
-        if (port == null || port !in 1..65535) {
+        val port = SettingsValidation.parseWebPort(_state.value.webPort)
+        if (port == null) {
             _state.update { it.copy(message = "Web 端口需为 1-65535") }
             return
         }
