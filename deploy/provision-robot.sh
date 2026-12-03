@@ -544,11 +544,11 @@ step_precheck() {
 step_hostname() {
     log "step 2/6 hostname -> $HOSTNAME_VAL"
     if [ "$DRY_RUN" -eq 1 ]; then
-        printf '  would run: hostnamectl set-hostname %s\n' "$HOSTNAME_VAL"
+        printf '  would run: sudo hostnamectl set-hostname %s\n' "$HOSTNAME_VAL"
         return 0
     fi
     if command -v hostnamectl >/dev/null 2>&1; then
-        if ! hostnamectl set-hostname "$HOSTNAME_VAL"; then
+        if ! sudo hostnamectl set-hostname "$HOSTNAME_VAL"; then
             warn "hostnamectl failed; set the hostname manually (sudo hostnamectl set-hostname $HOSTNAME_VAL)"
         fi
     else
@@ -625,8 +625,18 @@ step_secrets_tls() {
     if [ -f "$TLS_CERT" ] && [ -f "$TLS_KEY" ]; then
         log "reusing existing TLS certificate $TLS_CERT"
     elif command -v openssl >/dev/null 2>&1; then
+        # SAN keeps the certificate valid for the bare hostname, its mDNS name
+        # and the current primary IP; the IP entry is skipped when unavailable.
+        # SAN 覆盖裸主机名、mDNS 名与当前主 IP；取不到 IP 时仅保留 DNS 项。
+        local san="DNS:${HOSTNAME_VAL},DNS:${HOSTNAME_VAL}.local"
+        local primary_ip
+        primary_ip=$(hostname -I 2>/dev/null | awk '{print $1}') || primary_ip=""
+        if [ -n "$primary_ip" ]; then
+            san="$san,IP:${primary_ip}"
+        fi
         if ! openssl req -x509 -newkey rsa:2048 -nodes -days 825 -sha256 \
-            -keyout "$TLS_KEY" -out "$TLS_CERT" -subj "/CN=$HOSTNAME_VAL" >/dev/null 2>&1; then
+            -keyout "$TLS_KEY" -out "$TLS_CERT" -subj "/CN=$HOSTNAME_VAL" \
+            -addext "subjectAltName=$san" >/dev/null 2>&1; then
             warn "self-signed certificate generation failed; TLS vars stay empty"
             TLS_CERT=""
             TLS_KEY=""

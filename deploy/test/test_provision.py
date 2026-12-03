@@ -649,6 +649,20 @@ class ProvisionRobotNonInteractiveTest(_ProvisionRobotCaseBase):
             self.assertTrue(key_path.is_file())
             self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
 
+            # C-CERT-SAN@1: the certificate must cover the hostname, its mDNS
+            # name and the current primary IP.
+            # C-CERT-SAN@1：证书须覆盖主机名、mDNS 名与当前主 IP。
+            cert_text = subprocess.run(
+                ["openssl", "x509", "-in", values["IIR_TLS_CERT"],
+                 "-noout", "-text"],
+                capture_output=True, text=True, check=True).stdout
+            self.assertIn("DNS:iir-robot-01", cert_text)
+            self.assertIn("DNS:iir-robot-01.local", cert_text)
+            primary_ip = subprocess.run(
+                ["hostname", "-I"], capture_output=True, text=True).stdout.split()
+            if primary_ip:
+                self.assertIn(f"IP Address:{primary_ip[0]}", cert_text)
+
         self.assertEqual(os.readlink(self.root / "current"), "releases/1.2.3")
         self.assertEqual(os.readlink(self.root / "models" / "current"), "1.2.3")
         release = self.root / "releases" / "1.2.3"
@@ -866,6 +880,22 @@ class ProvisionRobotInteractiveTest(_ProvisionRobotCaseBase):
         self.assertNotIn("Interactive-Pass-9", result.stdout + result.stderr)
         self.assertEqual(
             stat.S_IMODE((self.config_dir / "wp5.env").stat().st_mode), 0o600)
+
+
+class CaddyfileHostCompatibilityTest(unittest.TestCase):
+    """C-CADDY-HOST@1: the 8443 site listens on every host.
+    C-CADDY-HOST@1：8443 站点监听所有主机，兼容 IP/域名/.local。
+    """
+
+    def test_https_site_is_not_bound_to_lan_domain(self):
+        caddy = (DEPLOY_DIR / "Caddyfile").read_text(encoding="utf-8")
+        self.assertIn(":{$IIR_WEB_PORT:8443} {", caddy)
+        self.assertNotIn("{$IIR_LAN_DOMAIN}:{$IIR_WEB_PORT:8443} {", caddy)
+
+    def test_plain_http_redirect_entry_is_unchanged(self):
+        caddy = (DEPLOY_DIR / "Caddyfile").read_text(encoding="utf-8")
+        self.assertIn("http://:8080 {", caddy)
+        self.assertIn("tls {$IIR_TLS_CERT} {$IIR_TLS_KEY}", caddy)
 
 
 if __name__ == "__main__":
