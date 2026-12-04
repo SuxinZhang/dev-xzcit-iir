@@ -10,6 +10,14 @@ root=$(cd "$IIR_DEPLOY_DIR/.." && pwd)
 IIR_ROS_SETUP="${IIR_ROS_SETUP:-/opt/ros/humble/setup.bash}"
 IIR_ROS_WS_SETUP="${IIR_ROS_WS_SETUP:-$root/Master/ROS/ros2_ws/install/setup.bash}"
 
+# AMCL and SLAM both publish map->odom; only one stack may own it.
+mkdir -p "$HOME/.cache/iir"
+exec 9>"$HOME/.cache/iir/nav-mapping.lock"
+if ! flock -n 9; then
+    printf '建图或导航服务正在运行，无法启动导航\n' >&2
+    exit 1
+fi
+
 video_device="${IIR_CAMERA_DEVICE:-/dev/v4l/by-id/usb-HD_720P_Webcam_HD_720P_Webcam_20130901-video-index0}"
 if [ -n "${IIR_LIDAR_PORT:-}" ]; then
     lidar_port="$IIR_LIDAR_PORT"

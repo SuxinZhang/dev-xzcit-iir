@@ -616,6 +616,17 @@ async fn handle_cruise_set(
     }
     match msg.get("on") {
         Some(Value::Bool(on)) => {
+            let _mapping_guard = if *on {
+                Some(crate::mapping::operation_lock().await)
+            } else {
+                None
+            };
+            if *on {
+                if let Some(error) = crate::mapping::navigation_error().await {
+                    send_manual_error(tx, &error).await;
+                    return;
+                }
+            }
             if crate::ros::enabled() {
                 // ros 模式：下发经垫片并按 cmd_ack 如实回显；失败不落状态
                 // （契约 commandMap cruise_set 行：通道不可用→manual_error）。
@@ -1119,6 +1130,15 @@ async fn handle_patrol_start(hub: &'static Hub, state: &ConnState, tx: &Sender<M
         send_manual_error(tx, e).await;
         return;
     }
+    let _mapping_guard = crate::mapping::operation_lock().await;
+    if let Some(error) = crate::mapping::navigation_error().await {
+        let mut frame = hub.patrol_status_frame();
+        frame["t"] = json!("patrol_status");
+        frame["ok"] = json!(false);
+        frame["message"] = json!(error);
+        send_reply(tx, frame, true).await;
+        return;
+    }
     let (ok, message) = hub.patrol_start();
     let mut frame = hub.patrol_status_frame();
     frame["t"] = json!("patrol_status");
@@ -1164,6 +1184,16 @@ async fn handle_motion_rearm(hub: &'static Hub, state: &ConnState, tx: &Sender<M
 async fn handle_nav_goal(hub: &'static Hub, state: &ConnState, msg: &Value, tx: &Sender<Message>) {
     if let Err(e) = require_drive_auth(hub, state) {
         send_manual_error(tx, e).await;
+        return;
+    }
+    let _mapping_guard = crate::mapping::operation_lock().await;
+    if let Some(error) = crate::mapping::navigation_error().await {
+        send_reply(
+            tx,
+            json!({"t": "nav_status", "state": "failed", "error": error}),
+            true,
+        )
+        .await;
         return;
     }
     let x = msg.get("x").and_then(Value::as_f64);
@@ -1327,5 +1357,76 @@ mod tests {
         assert!(!hub.manual_authenticated(conn));
 
         hub.control.lock().unwrap().admin_token = prev_token;
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn mapping_blocks_motion_start_commands_but_allows_stop() {
+        use std::os::unix::fs::PermissionsExt;
+        let _guard = crate::test_support::lock_globals();
+        let directory = std::env::temp_dir().join(format!("iir-ws-map-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let script = directory.join("mapping-control.sh");
+        std::fs::write(&script, "#!/bin/sh\necho recording\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let previous = std::env::var_os("IIR_DEPLOY_DIR");
+        unsafe {
+            std::env::set_var("IIR_DEPLOY_DIR", &directory);
+        }
+        let hub = test_hub();
+        let old_token = hub
+            .control
+            .lock()
+            .unwrap()
+            .admin_token
+            .replace("ws-test-token".into());
+        let (mut state, mut rx, tx) = make_state(hub.next_conn_id());
+        process_text(
+            hub,
+            &mut state,
+            r#"{"t":"manual_login","token":"ws-test-token","session_id":"map-test"}"#,
+            &tx,
+        )
+        .await;
+        let auth = rx.recv().await.unwrap();
+        let Message::Text(text) = auth else {
+            panic!("expected auth text")
+        };
+        let auth: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(auth["ok"], true);
+        process_text(hub, &mut state, r#"{"t":"view","page":"control"}"#, &tx).await;
+        assert!(state.live);
+        for (request, reply) in [
+            (r#"{"t":"cruise_set","on":true}"#, "manual_error"),
+            (r#"{"t":"patrol_start"}"#, "patrol_status"),
+            (r#"{"t":"nav_goal","x":1.0,"y":1.0}"#, "nav_status"),
+        ] {
+            process_text(hub, &mut state, request, &tx).await;
+            let received = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                .await
+                .expect("missing reply")
+                .unwrap();
+            let Message::Text(text) = received else {
+                panic!("expected text")
+            };
+            let msg: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(msg["t"], reply);
+            assert!(text.contains("地图录入"), "{text}");
+        }
+        process_text(hub, &mut state, r#"{"t":"motion_stop"}"#, &tx).await;
+        let Message::Text(text) = rx.recv().await.unwrap() else {
+            panic!("expected text")
+        };
+        let msg: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(msg["ok"], true);
+        hub.control.lock().unwrap().admin_token = old_token;
+        unsafe {
+            if let Some(value) = previous {
+                std::env::set_var("IIR_DEPLOY_DIR", value);
+            } else {
+                std::env::remove_var("IIR_DEPLOY_DIR");
+            }
+        }
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

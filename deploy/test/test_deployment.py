@@ -11,6 +11,20 @@ DEPLOY = Path(__file__).resolve().parents[1]
 
 
 class DeploymentTest(unittest.TestCase):
+    def test_camera_stream_allows_anonymous_read_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / 'media.json'
+            env = os.environ | {'IIR_MEDIA_AUTH_SECRET': 'test-token',
+                                'IIR_CAMERA_UPSTREAM': '',
+                                'IIR_MEDIAMTX_CONFIG': str(target)}
+            subprocess.run(['python3', str(DEPLOY / 'mediamtx/render.py')], env=env, check=True)
+            config = json.loads(target.read_text())
+            self.assertEqual(config['rtspAddress'], ':8554')
+            public = [user for user in config['authInternalUsers']
+                      if user['user'] == 'any' and not user.get('ips')]
+            self.assertEqual(len(public), 1)
+            self.assertEqual(public[0]['permissions'], [{'action': 'read', 'path': 'camera'}])
+
     def test_mediamtx_publish_mode_exposes_camera_path(self):
         """Empty upstream means publish mode: the camera path waits for the bridge.
         空上游即发布模式：camera 路径等待内置桥推流。
@@ -79,7 +93,7 @@ class DeploymentTest(unittest.TestCase):
                             '    print("1 mic")\n'
                             'elif args == ["list", "short", "sinks"]:\n'
                             '    print("2 speaker")\n'
-                            'elif args[0] in ("set-sink-mute", "set-sink-port"):\n'
+                            'elif args[0] in ("set-source-mute", "set-sink-mute", "set-sink-port"):\n'
                             '    pass\n'
                             'else:\n'
                             '    print("called", *args, file=sys.stderr)\n'
@@ -126,7 +140,7 @@ class DeploymentTest(unittest.TestCase):
                             '    print("1 mic")\n'
                             'elif args == ["list", "short", "sinks"]:\n'
                             '    print("2 speaker")\n'
-                            'elif args[0] in ("set-sink-mute", "set-sink-port"):\n'
+                            'elif args[0] in ("set-source-mute", "set-sink-mute", "set-sink-port"):\n'
                             '    print("call", *args, file=sys.stderr)\n'
                             'else:\n'
                             '    sys.exit(2)\n')
@@ -136,9 +150,14 @@ class DeploymentTest(unittest.TestCase):
             result = subprocess.run([str(DEPLOY / 'aec.sh'), 'start'], env=env,
                                     capture_output=True)
             self.assertEqual(result.returncode, 0)
+            self.assertNotIn(b'call set-source-mute mic 0', result.stderr)
             self.assertIn(b'call set-sink-mute speaker 0', result.stderr)
             self.assertIn(b'call set-sink-port speaker analog-output-headphones',
                           result.stderr)
+            result = subprocess.run([str(DEPLOY / 'aec.sh'), 'init'], env=env,
+                                    capture_output=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn(b'call set-source-mute mic 0', result.stderr)
 
     def test_aec_script_never_loads_a_software_echo_canceler(self):
         # Echo cancellation is done by the FY-SP702 microphone module (ACE+/- is
@@ -193,7 +212,7 @@ class DeploymentTest(unittest.TestCase):
                             '    print("1 mic")\n'
                             'elif args == ["list", "short", "sinks"]:\n'
                             '    print("2 speaker")\n'
-                            'elif args[0] == "set-sink-mute":\n'
+                            'elif args[0] in ("set-source-mute", "set-sink-mute"):\n'
                             '    pass\n'
                             'elif args[0] == "set-sink-port":\n'
                             '    sys.exit(1)\n'
@@ -336,7 +355,7 @@ class DeploymentTest(unittest.TestCase):
             config = json.loads(target.read_text())
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
             self.assertEqual(config['webrtcAddress'], '127.0.0.1:8889')
-            self.assertEqual(config['rtspAddress'], '127.0.0.1:8554')
+            self.assertEqual(config['rtspAddress'], ':8554')
             self.assertEqual(config['paths']['camera']['source'], env['IIR_CAMERA_UPSTREAM'])
             users = config['authInternalUsers']
             self.assertEqual(users[0]['ips'], ['127.0.0.1'])
@@ -804,11 +823,10 @@ with patch('urllib.request.urlopen', lambda req, timeout=0.5: io.BytesIO(json.du
         self.assertEqual(ota_default, 8090)
         self.assertEqual(webrtc_default, 8889)
 
-        # Every Caddy upstream port must be documented, plus loopback-only
-        # audio (8095) and MediaMTX RTSP (8554).
-        # 每个 Caddy 上游端口都必须记录在案，另需覆盖仅回环的音频端口与 RTSP 端口。
-        for port in (8088, 8089, 8090, 8889, 8095, 8554):
+        # Document Caddy upstreams, loopback audio and the public camera port.
+        for port in (8088, 8089, 8090, 8889, 8095):
             self.assertIn(f'127.0.0.1:{port}', port_map)
+        self.assertIn(':8554', port_map)
 
         # OTA Agent and media proxy routes must be documented in both files.
         # OTA Agent 与媒体代理路由必须在两个文件中都显式记录。
