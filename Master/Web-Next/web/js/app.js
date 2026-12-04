@@ -286,6 +286,9 @@
   function setAuthed(on) {
     var changed = ui.authed !== on;
     ui.authed = !!on;
+    if (on && changed && A.Settings && typeof A.Settings.load === 'function') {
+      A.Settings.load();
+    }
     var lockedHint = $('ctl-locked-hint');
     var ctlMain = $('ctl-main');
     // Mask and inert the entire Control body when unauthenticated; only Overview stays open.

@@ -9,7 +9,9 @@
     var video = null;
 
     function request(action, fields) {
-      var id = window.crypto.randomUUID();
+      var id = (window.crypto && typeof window.crypto.randomUUID === 'function')
+        ? window.crypto.randomUUID()
+        : (Date.now().toString(16) + '-' + Math.random().toString(16).slice(2));
       var message = Object.assign({ t: 'interaction', request_id: id, action: action }, fields);
       return new Promise(function (resolve, reject) {
         var timer = window.setTimeout(function () {
@@ -108,8 +110,8 @@
       }
       peer.onconnectionstatechange = function () {
         if (!session.cancelled && peer.connectionState === 'connected') {
-          var expected = session.mode === 'intercom' ? 2 : 1;
-          if ((session.type === 'video' || session.activated) && session.peers.length === expected && session.peers.every(function (p) { return p.connectionState === 'connected'; })) {
+          var expected = (session.mode === 'intercom' && session.capture) ? 2 : 1;
+          if ((session.type === 'video' || !session.capture || session.activated) && session.peers.length === expected && session.peers.every(function (p) { return p.connectionState === 'connected'; })) {
             options.onState(session.type === 'video' ? 'camera' : 'audio', '媒体已连接');
           }
         }
@@ -135,10 +137,11 @@
     }
 
     async function start(type, mode, capture) {
-      if (!window.isSecureContext) throw new Error('音视频需要 HTTPS 安全上下文');
-      if (!window.RTCPeerConnection || !window.crypto || !window.crypto.randomUUID) throw new Error('浏览器不支持音视频连接');
-      if ((type === 'audio' && audio) || (type === 'video' && video)) throw new Error('会话已存在');
-      var session = { type: type, mode: mode, activated: false, cancelled: false, peers: [], iceCancels: new Set(), stream: null, id: null, poll: null };
+      if (capture && !window.isSecureContext) throw new Error('麦克风采集需要 HTTPS 安全上下文');
+      if (!window.RTCPeerConnection) throw new Error('浏览器不支持音视频连接');
+      if (type === 'audio' && audio) stop(audio, 'audio');
+      if (type === 'video' && video) throw new Error('会话已存在');
+      var session = { type: type, mode: mode, capture: !!capture, activated: false, cancelled: false, peers: [], iceCancels: new Set(), stream: null, id: null, poll: null };
       if (type === 'audio') audio = session; else video = session;
       options.onState(type, '正在连接');
       try {
@@ -185,6 +188,7 @@
     C.Store.on('auth', function (result) { if (!result.ok) stopAll(); });
     return {
       startAudio: function (mode) { return start('audio', mode, true); },
+      startListen: function () { return start('audio', 'intercom', false); },
       startVideo: function () { return start('video', 'video', false); },
       stopAudio: function () { stop(audio, 'audio'); },
       stopVideo: function () { stop(video, 'video'); },

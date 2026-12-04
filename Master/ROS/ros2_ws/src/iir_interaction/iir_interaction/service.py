@@ -3,6 +3,7 @@
 """
 import asyncio
 import os
+import subprocess
 import tempfile
 import uuid
 from urllib.parse import urljoin
@@ -132,11 +133,38 @@ class AudioService:
             raise Failure(502, f'audio process exited: {proc.returncode}')
         asyncio.create_task(self.watch(rid, proc, persistent))
 
+    def _set_pulse_mute(self, kind, target, muted):
+        if not target:
+            return
+        cmd = 'set-source-mute' if kind == 'source' else 'set-sink-mute'
+        try:
+            subprocess.run(
+                ['pactl', cmd, target, '1' if muted else '0'],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+        except Exception:
+            pass
+
+    def _sync_half_duplex(self, mode):
+        mic_src = os.environ.get('IIR_ASR_SOURCE', '').strip()
+        if mode == 'speak':
+            self._set_pulse_mute('source', mic_src, True)
+            self._set_pulse_mute('sink', self.sink, False)
+        elif mode == 'listen':
+            self._set_pulse_mute('sink', self.sink, True)
+            self._set_pulse_mute('source', mic_src, False)
+        else:
+            self._set_pulse_mute('source', mic_src, False)
+            self._set_pulse_mute('sink', self.sink, False)
+
     async def close(self, sid):
         session = self.sessions[sid]
         await self.stop(sid)
         self.arbiter.release(sid)
         session['state'] = 'closing'
+        self._sync_half_duplex('restore')
 
     async def cleanup_session(self, sid):
         async with self.lock:
@@ -241,6 +269,10 @@ class AudioService:
                 if not valid:
                     await self.cleanup_session(sid)
                     raise Failure(409, 'session was interrupted')
+                async with self.lock:
+                    if kind == 'microphone' and 'publish' not in session['kinds']:
+                        self._sync_half_duplex('listen')
+                        session['state'] = 'active'
                 return web.json_response({'sdp': answer, 'type': 'answer'})
             except (aiohttp.ClientError, asyncio.TimeoutError, Failure, OSError):
                 async with self.lock:
@@ -268,6 +300,7 @@ class AudioService:
             # spawn() 已经确认流水线活过前 200 ms，因此 activate 返回时已在播放；
             # 之前一直停在 'starting'，/status 会永远报一个没人会离开的状态。
             session['state'] = 'active'
+            self._sync_half_duplex('speak')
         return web.json_response({'state': 'active'})
 
     async def delete_session(self, request):

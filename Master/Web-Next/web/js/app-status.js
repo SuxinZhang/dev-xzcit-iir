@@ -214,7 +214,26 @@
     state.camDirty = false;
     var cv = $('cam');
     var cx = cv.getContext('2d');
-    cx.drawImage(state.camImg, 0, 0, cv.width, cv.height);
+    var deg = ((Number(state.camRotationDeg) || 0) % 360 + 360) % 360;
+    var swap = (deg === 90 || deg === 270);
+    var tw = swap ? 480 : 640;
+    var th = swap ? 640 : 480;
+    if (cv.width !== tw || cv.height !== th) {
+      cv.width = tw;
+      cv.height = th;
+    }
+    if (deg === 0) {
+      cx.drawImage(state.camImg, 0, 0, tw, th);
+    } else {
+      cx.save();
+      cx.clearRect(0, 0, tw, th);
+      cx.translate(tw / 2, th / 2);
+      cx.rotate(deg * Math.PI / 180);
+      var dw = swap ? th : tw;
+      var dh = swap ? tw : th;
+      cx.drawImage(state.camImg, -dw / 2, -dh / 2, dw, dh);
+      cx.restore();
+    }
     // 辅助线（九宫格 + 十字细线）叠在视频上，默认关；只在开启时画
     if (ui.guide) {
       cx.strokeStyle = 'rgba(231,233,239,0.5)';
@@ -572,6 +591,10 @@
     var usd = ds.ultrasonic;
     setB($('sn-us-st'), !usd ? '—' : usd.latched ? '锁存' : usd.ok ? '正常' : '故障',
       !usd ? null : (usd.latched || !usd.ok) ? false : true);
+    var usDist = (st.chassis && typeof st.chassis.ultrasonic_m === 'number')
+      ? st.chassis.ultrasonic_m
+      : (usd && typeof usd.distance_m === 'number' ? usd.distance_m : null);
+    T($('sn-us-dist'), usDist !== null ? num(usDist, 2, ' m') : (!usd ? '—' : usd.ok ? '无回波' : '—'));
     [['sn-cam-st', 'camera_node'], ['sn-lidar-st', 'lidar_node'],
      ['sn-ch-st', 'chassis_status_node']].forEach(function (pair) {
       var v = (st.nodes || {})[pair[1]];

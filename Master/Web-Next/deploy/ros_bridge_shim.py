@@ -58,6 +58,13 @@ from collections import deque
 from http.client import HTTPConnection
 from urllib.parse import urlparse
 
+try:
+    import cv2
+    import numpy as np
+except ImportError:
+    cv2 = None
+    np = None
+
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
@@ -316,6 +323,26 @@ PATROL_RESEND_S = 0.10                   # web_debug.py:357-366（10Hz 重发）
 BATCH_FRAMES = 32                        # 契约 endpointContract①
 BATCH_WINDOW_S = 0.2                     # 200ms 或满 32 帧成批
 IMG_PASSTHROUGH_BYTES = 64 * 1024        # img 大帧直通不攒批
+WEB_IMG_INTERVAL_S = float(os.environ.get('IIR_WEB_IMG_INTERVAL_S', '0.066'))
+WEB_IMG_QUALITY = int(os.environ.get('IIR_WEB_IMG_QUALITY', '55'))
+
+
+def _reencode_jpeg(data: bytes, quality: int) -> bytes:
+    """Downsample JPEG quality for Web preview to reduce bandwidth and latency."""
+    if cv2 is None or np is None or quality <= 0 or quality >= 95:
+        return data
+    try:
+        arr = np.frombuffer(data, dtype=np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is None:
+            return data
+        ok, enc = cv2.imencode('.jpg', img, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+        if not ok:
+            return data
+        out = enc.tobytes()
+        return out if len(out) < len(data) else data
+    except Exception:
+        return data
 RECONNECT_BACKOFF_S = 1.0                # 失败重连退避（契约 shimOutline⑤）
 PROBE_NODES_S = 3.0                      # probe 周期必须小于 hub 10s 活性窗口
 PROBE_SAFETY_S = 2.0
@@ -532,6 +559,10 @@ class BridgeShim(Node):
             if SetBoolSrv is not None else None
         )
         self._dock_delay_timer = None
+        self._dock_ir_mask = 0
+        self._dock_red_state = 0
+        self._dock_charging = False
+        self._dock_status_t = 0.0
         # rid → 目标状态（发出去未接受 / 已接受未结束）
         self._nav_lock = threading.Lock()
         self._nav_goals = {}   # rid -> {'handle': handle|None, 'parked': bool,
@@ -551,6 +582,11 @@ class BridgeShim(Node):
     # ---- 帧入队 ----
     def emit(self, frame: dict, direct: bool = False) -> None:
         with self._frames_lock:
+            if frame.get('t') == 'img':
+                self._frames = deque(
+                    ((d, f) for (d, f) in self._frames if f.get('t') != 'img'),
+                    maxlen=self._frames.maxlen,
+                )
             self._frames.append((direct, frame))
 
     def nav_action_ready(self) -> bool:
@@ -589,10 +625,10 @@ class BridgeShim(Node):
         """Throttle image forwarding (~0.05 s) and base64-encode raw compressed frames without re-encoding.
         对压缩图像帧按 ~0.05 s 节流并透传原始字节 base64，在保证流畅预览的同时避免无谓 CPU 消耗。"""
         now = time.time()
-        if now - self._img_last_emit < 0.05:
+        if now - self._img_last_emit < WEB_IMG_INTERVAL_S:
             return
         self._img_last_emit = now
-        data = bytes(msg.data)
+        data = _reencode_jpeg(bytes(msg.data), WEB_IMG_QUALITY)
         w, h = image_size(data)
         b64 = base64.b64encode(data).decode('ascii')
         self._img_n += 1
@@ -701,9 +737,17 @@ class BridgeShim(Node):
         }})
 
     def on_dock_status(self, msg) -> None:
-        values = [item.value for item in msg.values if item.key == 'charging']
-        if len(values) == 1 and values[0] in ('true', 'false'):
-            self.emit({'t': 'dock_charging', 'charging': values[0] == 'true'})
+        kv = {item.key: item.value for item in msg.values}
+        with self._nav_lock:
+            self._dock_status_t = time.monotonic()
+            if 'charging' in kv and kv['charging'] in ('true', 'false'):
+                self._dock_charging = (kv['charging'] == 'true')
+            if 'ir_mask' in kv:
+                self._dock_ir_mask = _to_int(kv['ir_mask']) or 0
+            if 'red_state' in kv:
+                self._dock_red_state = _to_int(kv['red_state']) or 0
+        if 'charging' in kv and kv['charging'] in ('true', 'false'):
+            self.emit({'t': 'dock_charging', 'charging': kv['charging'] == 'true'})
 
     def on_diagnostics(self, msg) -> None:
         """拆两帧：chassis（parse_chassis_status）+ lidar_diag
@@ -1264,6 +1308,27 @@ class BridgeShim(Node):
         yaw = 0.0 if yaw is None else float(yaw)
         is_dock = bool(cmd.get('dock')) or (x == 0.0 and y == 0.0)
         self._cancel_dock_delay()
+        with self._reloc_lock:
+            has_map = self._map_grid is not None
+        if is_dock and not has_map:
+            with self._nav_lock:
+                charging = self._dock_charging
+                ir_mask = self._dock_ir_mask
+                red_state = self._dock_red_state
+                age = time.monotonic() - self._dock_status_t
+            if age < 5.0 and charging:
+                self.emit({'t': 'nav_result', 'rid': rid, 'status': 'succeeded',
+                           'text': '小车已在充电中', 'plan_error': ''})
+                return
+            if age < 5.0 and (ir_mask > 0 or red_state > 0):
+                self._set_auto_dock(True, 'no_map_ir_dock')
+                self.emit({'t': 'nav_result', 'rid': rid, 'status': 'succeeded',
+                           'text': '未加载地图，检测到红外信号，已启动红外直接回充', 'plan_error': ''})
+                return
+            self.emit({'t': 'nav_result', 'rid': rid, 'status': 'failed',
+                       'text': '未加载地图且未检测到充电桩红外信号，无法直接红外回充',
+                       'plan_error': 'no_ir_signal'})
+            return
         # 回场别名：前端「回场」按钮硬编码发 (0,0,0)——那是旧图（20261120）的
         # 桩位；换图后 0 点落在走廊西墙边。此处透明替换为 dock_pose 文件里的
         # 新图真桩位（若 web_next 已预先解析则直接沿用其坐标）。
@@ -1490,7 +1555,9 @@ def upstream_thread(node: BridgeShim, token: str) -> None:
                         continue
                     break
                 if direct and batch:
-                    # 大帧直通：先把手上的小批发出去
+                    # 大帧直通：放回队首，先把手上的小批发出去
+                    with node._frames_lock:
+                        node._frames.appendleft((direct, frame))
                     break
                 batch.append(frame)
                 if direct:

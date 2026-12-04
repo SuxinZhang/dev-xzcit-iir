@@ -237,10 +237,12 @@
     });
     $('btn-nav-home').addEventListener('click', function () {
       if (!requireAuth('回场')) return;
-      if (!mapReadyOrExplain()) return;
       if (isManualLocked()) {
         toast('当前已锁停，请先点击「恢复」解锁后再回场', 'bad');
         return;
+      }
+      if (!C.MapView.ready()) {
+        toast('未加载地图，检测红外信号尝试直接回充…');
       }
       if (!C.WS.send({ t: 'nav_goal', x: 0, y: 0, th: 0 })) {
         toast('控制通道未连接，无法回场', 'bad');

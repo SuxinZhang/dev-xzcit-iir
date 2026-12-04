@@ -18,6 +18,7 @@
     hbTimer: 0,
     camImg: (function () { var im = new Image(); im.onload = function () { A.state.camDirty = true; }; return im; })(),
     camDirty: false,
+    camRotationDeg: (function () { try { return Number(localStorage.getItem('iir_cam_rot')) || 0; } catch (e) { return 0; } })(),
     mapStaleWas: null,
     mapAgeShown: -1,
     logFilter: { time: 'all', type: '', dir: '', q: '' },
@@ -34,7 +35,7 @@
 
   /* 手动控制：WASD + 方向键 = 同一批机械方向键（键码拆一套，方向共用） */
   var DIR_BTN = { fwd: null, left: null, right: null, rev: null };
-  var DIR_NAME = { fwd: 'forward', left: 'left', right: 'right', rev: 'backward' };
+  var DIR_NAME = { fwd: 'forward', left: 'right', right: 'left', rev: 'backward' };
   var KEYBIND = { KeyW: 'fwd', KeyA: 'left', KeyD: 'right', KeyS: 'rev',
                   ArrowUp: 'fwd', ArrowDown: 'rev', ArrowLeft: 'left', ArrowRight: 'right',
                   w: 'fwd', W: 'fwd', a: 'left', A: 'left', d: 'right', D: 'right', s: 'rev', S: 'rev' };
