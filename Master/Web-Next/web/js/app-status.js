@@ -344,13 +344,13 @@
 
     // 超声波读数不上概览（只作安全门）；设备节点卡只显其健康状态（见下）
 
-    // 系统卡 2×2 圆形仪表：CPU/NPU/内存（环弧=占用，环内百分比）+ 温度
+    // 系统卡 2×2 圆形仪表：CPU/GPU/内存（环弧=占用，环内百分比）+ 温度
     // （环弧按 0-100℃ 线性、环内 0.1℃ 精度）；≥85% 或 ≥85℃ 整环变红。
     // 磁盘占用已从界面撤除（用户定版，sysinfo 仍采集）。
     var sys = st.sys;
     var SYS_CIRC = 188.4956;
     if (sys && typeof sys === 'object') {
-      [['ov-sys-cpu', 'cpu'], ['ov-sys-npu', 'npu'],
+      [['ov-sys-cpu', 'cpu'], ['ov-sys-gpu', 'gpu'],
        ['ov-sys-mem', 'mem']].forEach(function (p) {
         var v = sys[p[1]];
         var ok = typeof v === 'number';
@@ -384,7 +384,7 @@
       }
       setB(tb, tb.textContent, tOk && temp >= 85 ? false : tOk && temp >= 75 ? 'warn' : null);
     } else {
-      ['ov-sys-cpu', 'ov-sys-npu', 'ov-sys-mem', 'ov-sys-temp'].forEach(function (id) {
+      ['ov-sys-cpu', 'ov-sys-gpu', 'ov-sys-mem', 'ov-sys-temp'].forEach(function (id) {
         var b = $(id);
         T(b, '—');
         var wrap = b.closest('.sys-donut');
