@@ -194,12 +194,6 @@
 
     // 定时/巡航控件已裁撤：手动驾驶 = 方向键 + 三档 + 急停
 
-    $('btn-guide').addEventListener('click', function () {
-      ui.guide = !ui.guide;
-      $('btn-guide').classList.toggle('active', ui.guide);
-      state.camDirty = true;   // 下一帧相机绘制带上/去掉辅助线
-    });
-
     $('btn-snap').addEventListener('click', function () {
       var cv = $('cam');
       if (!state.camImg.src || !state.camImg.complete || !state.camImg.naturalWidth) { toast('暂无相机帧', 'bad'); return; }

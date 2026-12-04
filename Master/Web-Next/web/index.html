@@ -187,18 +187,12 @@ try {
 
           <article class="card cam-card" data-card>
             <h3>相机 <span class="st mono" id="cam-fps"></span></h3>
-            <div class="btn-row">
-              <button id="interaction-video-start" class="btn ghost" type="button">启动实时视频</button>
-              <button id="interaction-video-stop" class="btn ghost" type="button">结束实时视频</button>
-              <span id="interaction-video-status" role="status">未连接</span>
-            </div>
             <div class="cam-wrap">
-              <canvas id="cam" width="640" height="360"></canvas>
+              <canvas id="cam" width="640" height="480"></canvas>
               <video id="interaction-video" autoplay playsinline muted hidden></video>
               <div class="radar-pip" aria-label="激光雷达画中画"><canvas id="radar"></canvas></div>
             </div>
             <div class="btn-row">
-              <button id="btn-guide" class="btn ghost" type="button">辅助线</button>
               <button id="btn-snap" class="btn ghost" type="button">截图</button>
             </div>
           </article>

@@ -1012,7 +1012,7 @@ input[type="number"] {
 
 #cam {
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 4 / 3;
   /* 窄屏下相机栏会被 1fr 拉得很高，画布封顶到视口 58%，
    * 否则整页被撑成两屏、方向键被挤出首屏 */
   max-height: 58vh;

@@ -108,7 +108,7 @@
           if (kind === 'audio' && message === '已结束') $('interaction-audio').srcObject = null;
         }
         if (kind === 'video' || kind === 'camera') {
-          $('interaction-video-status').textContent = message;
+
           if (kind === 'camera' && message === '媒体已连接') {
             $('cam').hidden = true;
             $('interaction-video').hidden = false;
@@ -133,11 +133,6 @@
     $('interaction-intercom').addEventListener('click', function () { startAudio('intercom'); });
     $('interaction-announcement').addEventListener('click', function () { startAudio('remote_announcement'); });
     $('interaction-audio-stop').addEventListener('click', function () { state.interaction.stopAudio(); });
-    $('interaction-video-start').addEventListener('click', function () {
-      if (!requireAuth('实时视频')) return;
-      state.interaction.startVideo().catch(function (error) { toast(error.message, 'bad'); });
-    });
-    $('interaction-video-stop').addEventListener('click', function () { state.interaction.stopVideo(); });
     document.addEventListener('visibilitychange', function () { if (document.hidden) state.interaction.stopAll(); });
   }
 
