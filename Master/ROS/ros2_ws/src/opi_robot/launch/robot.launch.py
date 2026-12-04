@@ -105,8 +105,8 @@ def generate_launch_description():
             output='screen',
             parameters=[{
                 'device': video_device,
-                'width': 1280,
-                'height': 720,
+                'width': 640,
+                'height': 480,
                 'pixel_format': 'MJPG',
                 'frame_id': 'camera_link',
             }],
