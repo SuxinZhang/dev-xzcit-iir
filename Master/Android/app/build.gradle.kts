@@ -86,6 +86,7 @@ dependencies {
     // Pure-JVM unit tests; they must not reference Android runtime classes.
     // 纯 JVM 单测；不得引用 Android 运行时类。
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.mockito:mockito-core:5.12.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
