@@ -150,6 +150,16 @@
 | `IIR_BLE_BAND` | `Master/BLE` | `bg` | 否 | 无 |
 | `IIR_BLE_CONNECT_TIMEOUT` | `Master/BLE`（nmcli 连接超时，秒） | `30` | 否 | 无 |
 
+## 8. 现场守护项（deploy/ensure-site-env.sh）
+
+由 `deploy/ensure-site-env.sh` 幂等保障（缺失才追加、已有值一律不动、不回显令牌），
+随 OTA 包分发；OTA 重写 `wp5.env` 后执行一遍即可恢复。脚本本身不重启服务，只打印提示。
+
+| 变量名 | 所属服务 | 默认值 | 是否必填 | 旧名兼容 |
+| --- | --- | --- | --- | --- |
+| `ROS_LOCALHOST_ONLY` | 所有 ROS 2 节点（DDS 发现域） | 未设置（ROS 默认跨主机发现） | 多车同 LAN 必须（守护写入 `1`） | 无 |
+| `IIR_CAMERA_DEVICE` | run-nav.sh → camera_node `device` 参数 | `run-nav.sh` 内置默认（历史 by-id） | 否（换摄像头时建议 `/dev/iir_camera`） | 无 |
+
 ---
 
 ## 维护规则

@@ -63,6 +63,7 @@ flowchart TB
 - `deploy/install.sh`：整机部署到 OrangePi 5 Pro
 - `deploy/systemd/iir.target`：Requires 核心服务（nav/gateway/web/web-bridge/https），Wants 外设服务（chassis/pulse/audio/mic/asr/aec/vision/mediamtx）
 - `scripts/build_ota_package.py`：构建 OTA 升级包
+- `deploy/ensure-site-env.sh`：现场级 `wp5.env` 守护（多车 DDS 隔离 `ROS_LOCALHOST_ONLY=1`、相机 udev 别名 `IIR_CAMERA_DEVICE=/dev/iir_camera`）。OTA 覆盖配置后执行一遍即可恢复；`--check` 可做验收，仅补缺失项、不改动已有值、不回显令牌
 
 ---
 *代码图谱由 architecture-diagram 生成，更新于 2026-11-28*
