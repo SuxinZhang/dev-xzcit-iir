@@ -174,8 +174,13 @@ class ControlViewModel(
     fun estop() {
         pressed.clear()
         stopHeartbeat()
-        clientProvider()?.sendControl(ControlCommands.motionStop())
-        _state.update { it.copy(pressedDirection = null, message = "急停已发送") }
+        val queued = clientProvider()?.sendControl(ControlCommands.motionStop()) == true
+        val message = if (queued) {
+            "急停指令已进入发送队列，尚未确认车辆停止"
+        } else {
+            "急停指令未发送，请检查连接"
+        }
+        _state.update { it.copy(pressedDirection = null, message = message) }
     }
 
     private fun startHeartbeat(client: IirHttpClient) {
