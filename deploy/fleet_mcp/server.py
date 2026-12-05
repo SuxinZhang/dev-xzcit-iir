@@ -116,7 +116,7 @@ def prepare_release(rockchip_runtime: str, output_dir: str) -> dict:
     if output.exists():
         raise ValueError(f"部署包目录已存在：{output}")
     changed = _run(["git", "status", "--porcelain", "--untracked-files=all", "--",
-                    "Master", "deploy", ":(exclude)deploy/fleet_mcp/**"], cwd=REPO).strip()
+                    "Master", "deploy"], cwd=REPO).strip()
     if changed:
         raise ValueError("部署源码有未提交修改；请先提交后再制作部署包：\n" + changed)
     sha = _run(["git", "rev-parse", "HEAD"], cwd=REPO).strip()
@@ -138,7 +138,7 @@ def prepare_release(rockchip_runtime: str, output_dir: str) -> dict:
         target.mkdir(parents=True, exist_ok=True)
         _run(["rsync", "-a", str(runtime / name) + "/", str(target) + "/"])
     for name in ("stage.sh", "activate.sh"):
-        shutil.copy2(HERE / name, output / name)
+        shutil.copy2(tree / "deploy/fleet_mcp" / name, output / name)
     manifest = {"format": "iir-fleet-mcp-v1", "git_sha": sha,
                 "created_utc": datetime.now(timezone.utc).isoformat()}
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

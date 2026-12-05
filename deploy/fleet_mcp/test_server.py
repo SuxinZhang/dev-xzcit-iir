@@ -26,6 +26,9 @@ class FleetMcpTest(unittest.TestCase):
             (home / ".config/iir/wp5.env").write_text("ROS_LOCALHOST_ONLY=0\nIIR_CAMERA_WIDTH=640\n")
             (release / "tree/deploy/systemd").mkdir(parents=True)
             systemd.mkdir(parents=True)
+            existing_dropin = systemd / "iir-web.service.d/99-iir-fleet-deploy.conf"
+            existing_dropin.parent.mkdir()
+            existing_dropin.write_text("[Service]\nEnvironment=IIR_WEB_BIN=old\n")
             for name in ("iir.target", "iir-camera.service", "iir-camera-bridge.service",
                          "iir-mapping.service"):
                 (release / "tree/deploy/systemd" / name).write_text("[Unit]\n")
@@ -34,7 +37,8 @@ class FleetMcpTest(unittest.TestCase):
             log = root / "systemctl.log"
             systemctl = commands / "systemctl"
             systemctl.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SYSTEMCTL_LOG\"\n"
-                                 "case \"$*\" in *is-active*iir-web.service|*is-active*iir-camera.service) exit 0;;"
+                                 "case \"$*\" in *is-active*iir-web.service|*is-active*iir-camera.service|"
+                                 "*is-active*iir-interaction-ros.service|*is-active*iir-asr.service) exit 0;;"
                                  " *is-active*) exit 3;; esac\n")
             systemctl.chmod(0o755)
             import os
@@ -49,8 +53,47 @@ class FleetMcpTest(unittest.TestCase):
             self.assertIn("IIR_CAMERA_WIDTH=640", wp5)
             calls = log.read_text()
             self.assertIn("restart iir-camera.service", calls)
+            self.assertIn("restart iir-interaction-ros.service", calls)
+            self.assertIn("restart iir-asr.service", calls)
             self.assertNotIn("restart iir-chassis.service", calls)
             self.assertNotIn("start iir-nav.service", calls)
+            active_units = (release / "backup/active-units.txt").read_text()
+            self.assertIn("iir-interaction-ros.service", active_units)
+            ota_override = (systemd / "iir-ota-agent.service.d/99-iir-fleet-deploy.conf").read_text()
+            self.assertIn(f"WorkingDirectory={release}/tree/Master/OTA", ota_override)
+            web_override = (systemd / "iir-web.service.d/99-iir-fleet-deploy.conf").read_text()
+            self.assertIn("IIR_WEB_BIN=", web_override)
+            self.assertEqual((release / "backup/iir-web.service.d/99-iir-fleet-deploy.conf").read_text(),
+                             "[Service]\nEnvironment=IIR_WEB_BIN=old\n")
+            self.assertFalse((systemd / "iir-mapping.service.d/99-iir-fleet-deploy.conf").exists())
+
+    def test_prepare_release_rejects_uncommitted_deployment_scripts(self):
+        import subprocess
+        spec = importlib.util.spec_from_file_location("fleet_mcp_server", SERVER)
+        server = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(server)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            scripts = repo / "deploy/fleet_mcp"
+            scripts.mkdir(parents=True)
+            script = scripts / "activate.sh"
+            script.write_text("original\n")
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(["git", "add", "deploy"], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.com",
+                            "commit", "-qm", "initial"], cwd=repo, check=True)
+            script.write_text("changed\n")
+            runtime = root / "runtime"
+            for name in ("bin/gst-launch-1.0", "sysroot/usr/bin/gst-launch-1.0",
+                         "sysroot/usr/bin/gst-inspect-1.0",
+                         "prefix/lib/aarch64-linux-gnu/gstreamer-1.0/libgstrockchipmpp.so"):
+                path = runtime / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            with patch.object(server, "REPO", repo):
+                with self.assertRaisesRegex(ValueError, "未提交修改"):
+                    server.prepare_release(str(runtime), str(root / "release"))
 
     def test_existing_https_setting_is_used_for_caddy_validation(self):
         script = SERVER.with_name("stage.sh")

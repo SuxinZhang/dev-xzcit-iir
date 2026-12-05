@@ -11,11 +11,12 @@ test -f "$env_file"
 mkdir -p "$backup" "$units"
 cp -p "$env_file" "$backup/wp5.env"
 active=()
-for unit in iir-chassis iir-nav iir-camera iir-camera-bridge iir-web iir-gateway iir-ota-agent iir-https iir-web-bridge iir-audio iir-vision-rknn; do
+for unit in iir-chassis iir-nav iir-camera iir-camera-bridge iir-web iir-gateway iir-ota-agent iir-https iir-web-bridge iir-audio iir-interaction-ros iir-asr iir-vision-rknn; do
   if systemctl --user is-active --quiet "$unit.service"; then
     active+=("$unit.service")
   fi
 done
+printf '%s\n' "${active[@]}" > "$backup/active-units.txt"
 if systemctl --user is-active --quiet iir-nav.service && ! systemctl --user is-active --quiet iir-chassis.service; then
   echo '导航正在运行而底盘服务已停止；请先处理服务状态。' >&2
   exit 1
@@ -60,7 +61,8 @@ tmp.replace(path)
 PY
 
 install_dropin() {
-  local unit="$1" name="$2" contents="$3" dir="$units/$unit.d"
+  local unit="$1" name="$2" contents="$3"
+  local dir="$units/$unit.d"
   mkdir -p "$dir" "$backup/$unit.d"
   if [ -f "$dir/$name" ]; then cp -p "$dir/$name" "$backup/$unit.d/$name"; fi
   printf '%s\n' "$contents" > "$dir/$name"
@@ -77,6 +79,7 @@ install_dropin iir-https.service 99-iir-fleet-deploy.conf "[Service]
 ExecStart=
 ExecStart=/usr/bin/env \${IIR_CADDY_BIN} run --config $tree/deploy/Caddyfile --adapter caddyfile"
 install_dropin iir-ota-agent.service 99-iir-fleet-deploy.conf "[Service]
+WorkingDirectory=$tree/Master/OTA
 ExecStart=
 ExecStart=/usr/bin/env \${IIR_DEPLOY_DIR}/run-ota-agent.sh"
 install_dropin iir-audio.service 99-iir-fleet-deploy.conf "[Service]
@@ -88,6 +91,12 @@ done
 for unit in iir-web.service iir-https.service iir-web-bridge.service; do
   if ! systemctl --user is-active --quiet "$unit"; then
     systemctl --user start "$unit"
+  fi
+done
+for unit in "${active[@]}"; do
+  if ! systemctl --user is-active --quiet "$unit"; then
+    echo "服务未运行：$unit；备份目录：$backup" >&2
+    exit 1
   fi
 done
 printf '配置与单元备份：%s\n' "$backup"
