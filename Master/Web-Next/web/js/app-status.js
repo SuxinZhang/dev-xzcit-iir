@@ -589,7 +589,7 @@
     var audio = st.audio;
     var spkOn = !!(audio && typeof audio === 'object' && audio.speaker);
     if (audio && typeof audio === 'object') {
-      setB($('sn-spk-st'), audio.speaker ? '连接状态未知' : '未检测到', audio.speaker ? null : false);
+      setB($('sn-spk-st'), audio.speaker ? '在线' : '未检测到', !!audio.speaker);
       setB($('sn-mic-st'), audio.mic_usb ? '在线' : '未检测到', !!audio.mic_usb);
     } else {
       setB($('sn-spk-st'), '无数据', null);

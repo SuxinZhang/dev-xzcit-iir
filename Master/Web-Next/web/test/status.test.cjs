@@ -74,9 +74,12 @@ test('network latency displays WebSocket round-trip milliseconds', () => {
   assert.equal(f.element('ov-net-rtt').textContent, '—');
 });
 
-test('an onboard playback device does not prove a speaker is connected', () => {
+test('playback device status follows the detected audio device', () => {
   const f = fixture();
   f.status.audio = { speaker: true, mic_usb: false, volume: 79 };
   f.render.renderCtrl();
-  assert.equal(f.element('sn-spk-st').textContent, '连接状态未知');
+  assert.equal(f.element('sn-spk-st').textContent, '在线');
+  f.status.audio.speaker = false;
+  f.render.renderCtrl();
+  assert.equal(f.element('sn-spk-st').textContent, '未检测到');
 });

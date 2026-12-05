@@ -679,8 +679,8 @@ async fn handle_ultrasonic_rearm(hub: &'static Hub, state: &ConnState, tx: &Send
 }
 
 /// `sensor_restart`：重启传感器对应的后台服务（白名单制，目标必须映射到
-/// 确切的 systemd --user 单元）。相机/雷达同属 opi-robot.service 进程组
-/// （start_web.sh 幂等拉起相机/雷达/融合/SLAM），底盘是独立单元
+/// 确切的 systemd --user 单元）。相机由 iir-camera.service 独立管理；雷达仍由
+/// opi-robot.service 管理，底盘是独立单元
 /// c50c-chassis.service（ExecStartPre sleep 20，重启约 20-30s 恢复）。
 /// 喇叭/矩阵麦克风没有守护进程——如实拒绝，不假装重启。fake 模式下本机
 /// 没有这些单元，systemctl 报错原样回显（不冒充成功）。
@@ -695,20 +695,15 @@ async fn handle_sensor_restart(
         return;
     }
     let sensor = msg.get("sensor").and_then(Value::as_str).unwrap_or("");
-    let (unit, label) = match sensor {
-        "camera" => ("opi-robot.service", "相机（视觉/雷达进程组）"),
-        "lidar" => ("opi-robot.service", "雷达（视觉/雷达进程组）"),
-        "chassis" => ("c50c-chassis.service", "底盘桥"),
-        _ => {
-            send_reply(
-                tx,
-                json!({ "t": "sensor_status", "ok": false,
+    let Some((unit, label)) = sensor_restart_target(sensor) else {
+        send_reply(
+            tx,
+            json!({ "t": "sensor_status", "ok": false,
                         "message": "该设备没有后台服务，无法重启" }),
-                true,
-            )
-            .await;
-            return;
-        }
+            true,
+        )
+        .await;
+        return;
     };
     let tx = tx.clone();
     let unit = unit.to_string();
@@ -746,6 +741,15 @@ async fn handle_sensor_restart(
         )
         .await;
     });
+}
+
+fn sensor_restart_target(sensor: &str) -> Option<(&'static str, &'static str)> {
+    match sensor {
+        "camera" => Some(("iir-camera.service", "相机")),
+        "lidar" => Some(("opi-robot.service", "雷达（视觉/雷达进程组）")),
+        "chassis" => Some(("c50c-chassis.service", "底盘桥")),
+        _ => None,
+    }
 }
 
 /// `speaker_test`: play three 880 Hz chime tones via PulseAudio AEC sink (WP5) or raw ALSA (legacy).
@@ -1250,6 +1254,23 @@ mod tests {
     use crate::Config;
     use std::path::PathBuf;
     use std::sync::OnceLock;
+
+    #[test]
+    fn sensor_restart_targets_camera_service_without_restarting_it() {
+        assert_eq!(
+            sensor_restart_target("camera"),
+            Some(("iir-camera.service", "相机"))
+        );
+        assert_eq!(
+            sensor_restart_target("lidar"),
+            Some(("opi-robot.service", "雷达（视觉/雷达进程组）"))
+        );
+        assert_eq!(
+            sensor_restart_target("chassis"),
+            Some(("c50c-chassis.service", "底盘桥"))
+        );
+        assert_eq!(sensor_restart_target("unknown"), None);
+    }
 
     fn test_hub() -> &'static Hub {
         static INIT: OnceLock<()> = OnceLock::new();

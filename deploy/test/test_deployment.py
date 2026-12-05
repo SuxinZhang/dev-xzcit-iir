@@ -1,5 +1,4 @@
 import json
-import math
 import os
 import re
 from pathlib import Path
@@ -70,7 +69,9 @@ class DeploymentTest(unittest.TestCase):
         self.assertIn("'libx264'", bridge)
         self.assertIn("'-tune', 'zerolatency'", bridge)
         self.assertIn("'IIR_CAMERA_ENCODER'", bridge)
-        self.assertIn("'mppjpegdec'", bridge)
+        self.assertIn("'jpegdec'", bridge)
+        self.assertIn("'videoconvert'", bridge)
+        self.assertIn("'video/x-raw,format=NV12'", bridge)
         self.assertIn("'mpph264enc'", bridge)
         self.assertIn("'rtspclientsink'", bridge)
         # Publish mode must not start while a pull-mode upstream owns the path.
@@ -640,34 +641,8 @@ with patch('urllib.request.urlopen', lambda req, timeout=0.5: io.BytesIO(json.du
             self.assertIn('nav2_localization.launch.py', calls)
             self.assertIn('nav2_navigation.launch.py', calls)
             self.assertIn('max_speed:=0.25', calls)
-            camera_args = next(line.split() for line in calls.splitlines()
-                               if '--child-frame-id camera_link' in line)
-            laser_args = next(line.split() for line in calls.splitlines()
-                              if '--child-frame-id laser' in line)
-            camera_x = float(camera_args[camera_args.index('--x') + 1])
-            camera_y = float(camera_args[camera_args.index('--y') + 1])
-            camera_z = float(camera_args[camera_args.index('--z') + 1])
-            camera_roll = float(camera_args[camera_args.index('--roll') + 1])
-            camera_pitch = float(camera_args[camera_args.index('--pitch') + 1])
-            camera_yaw = float(camera_args[camera_args.index('--yaw') + 1])
-            laser_x = float(laser_args[laser_args.index('--x') + 1])
-            laser_y = float(laser_args[laser_args.index('--y') + 1])
-            laser_z = float(laser_args[laser_args.index('--z') + 1])
-            # Current measured TF: laser_x + 0.10 - camera_x = 0.405.
-            # 当前实测 TF：laser_x + 0.10 - camera_x = 0.405。
-            self.assertAlmostEqual(laser_x + 0.10 - camera_x, 0.405)
-            self.assertAlmostEqual(camera_y, laser_y)
-            # Current measured TF: camera_z - laser_z = 0.10.
-            # 当前实测 TF：camera_z - laser_z = 0.10。
-            self.assertAlmostEqual(camera_z - laser_z, 0.10)
-
-            # Current measured TF: camera x/z, roll, pitch and yaw match deployment.
-            # 当前实测 TF：相机 x/z、横滚、俯仰与偏航角与部署值一致。
-            self.assertAlmostEqual(camera_x, -0.20)
-            self.assertAlmostEqual(camera_z, 0.35)
-            self.assertAlmostEqual(camera_roll, 0.0)
-            self.assertAlmostEqual(camera_pitch, math.radians(3.0))
-            self.assertAlmostEqual(camera_yaw, 0.0)
+            self.assertNotIn('video_device:=', calls)
+            self.assertNotIn('--child-frame-id camera_link', calls)
 
     def test_chassis_nav_units_and_iir_target_contracts(self):
         """Verify iir-chassis, iir-nav, iir.target, install.sh, and health.sh contracts.
@@ -703,7 +678,7 @@ with patch('urllib.request.urlopen', lambda req, timeout=0.5: io.BytesIO(json.du
             self.assertIn(core, health)
         for opt in ('iir-asr.service', 'iir-aec.service', 'iir-aec-watch.service',
                     'iir-vision-rknn.service', 'iir-mediamtx.service',
-                    'iir-camera-bridge.service'):
+                    'iir-camera-bridge.service', 'iir-camera.service'):
             self.assertIn(opt, wants_line)
             self.assertNotIn(opt, req_line)
             self.assertNotIn(opt, health)

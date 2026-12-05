@@ -34,7 +34,6 @@ trap cleanup EXIT
 trap 'exit 0' INT TERM
 
 ros2 launch opi_robot robot.launch.py \
-    "video_device:=${IIR_CAMERA_DEVICE:-/dev/iir_camera}" \
     "lidar_port:=$lidar_port" enable_cmd_vel:=false \
     "body_half_length:=${IIR_BODY_HALF_LENGTH:-0.2}" \
     "body_half_width:=${IIR_BODY_HALF_WIDTH:-0.2}" \
