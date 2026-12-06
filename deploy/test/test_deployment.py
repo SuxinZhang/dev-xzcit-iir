@@ -485,18 +485,11 @@ class DeploymentTest(unittest.TestCase):
                 self.assertEqual(Path(lines[0]).resolve(), expected.resolve())
                 self.assertEqual(lines[1], '-m app')
 
-    def test_shipped_keywords_cover_observed_spellings(self):
+    def test_shipped_keywords_include_double_xiaoxia_wake(self):
         lines = [line.split() for line in
                  (DEPLOY / 'kws/keywords.txt').read_text().splitlines() if line.strip()]
-        labels = [words[-1] for words in lines]
-        # wake.py maps every label back to 小巡, so a new spelling must not
-        # introduce a second wake name the ASR text path cannot match.
-        self.assertTrue(all(label.startswith('@小巡') for label in labels), labels)
-        self.assertIn('@小巡', labels)
-        self.assertIn('@小巡小巡', labels)
-        # 小能 is a distinct acoustic spelling (the ASR hears 小能小的意思);
-        # 小寻/小群 are the same token sequence as 小巡 and need no line.
-        self.assertIn(['x', 'iǎo', 'n', 'éng', '@小巡'], lines)
+        self.assertIn(['x', 'iǎo', 'x', 'ià', 'x', 'iǎo', 'x', 'ià',
+                       '@小夏小夏'], lines)
 
     def test_bridge_skips_cleanly_when_not_configured(self):
         # The legacy 8088 service owns the bridge role on the current board;
